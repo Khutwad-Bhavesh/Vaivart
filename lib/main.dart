@@ -2,13 +2,28 @@
 
 /// The entry point for the Vaivart application.
 ///
-/// This file initializes the application, sets up the window manager for desktop platforms,
-/// and delegates execution to either the graphical UI [FileConverterApp] or the TUI.
+/// This file initializes the application, configures low-memory engine caches,
+/// and delegates execution to the graphical UI [FileConverterApp].
 library;
 
 import 'package:flutter/material.dart';
 import 'app.dart';
+import 'core/services/memory_optimizer.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // Vaivart renders vector icons and shapes rather than large photo grids;
+  // cap Flutter's default 100 MiB ImageCache to 4 MiB to keep idle RAM lean.
+  final imageCache = PaintingBinding.instance.imageCache;
+  imageCache.maximumSize = 20;
+  imageCache.maximumSizeBytes = 4 << 20;
+
+  MemoryOptimizer.onTrimCaches = () {
+    final cache = PaintingBinding.instance.imageCache;
+    cache.clear();
+    cache.clearLiveImages();
+  };
+
   runApp(const FileConverterApp());
 }
