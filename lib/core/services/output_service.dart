@@ -1,51 +1,40 @@
-import 'dart:convert';
 import 'dart:io';
+import 'package:path/path.dart' as p;
+import '../engine/engine_config.dart';
 
 /// Manages persistent output directory configurations and fallback system downloads pathing.
 class OutputService {
   static const _key = 'output_dir';
-  static String? _cliOutputDir;
+  static String? _cachedOutputDir;
 
-  static Future<String> getOutputDir() async {
-    if (_cliOutputDir != null) return _cliOutputDir!;
-    final configFile = _getConfigFile();
-    if (configFile.existsSync()) {
-      try {
-        final content = jsonDecode(configFile.readAsStringSync());
-        if (content is Map && content.containsKey(_key)) {
-          return content[_key] as String;
-        }
-      } catch (_) {}
-    }
-    final home = Platform.environment['HOME'] ??
-        Platform.environment['USERPROFILE'] ??
-        '.';
-    final downloadsDir = Directory('$home/Downloads');
-    if (downloadsDir.existsSync()) return downloadsDir.path;
-    return Directory.current.path;
+  static void resetCacheForTesting() {
+    _cachedOutputDir = null;
   }
+
+  static String getOutputDirSync() {
+    if (_cachedOutputDir != null) return _cachedOutputDir!;
+    final configured = EngineConfig.readConfigValueSync(_key);
+    if (configured is String && configured.isNotEmpty) {
+      _cachedOutputDir = configured;
+      return configured;
+    }
+
+    final home = Platform.environment['USERPROFILE'] ??
+        Platform.environment['HOME'] ??
+        '.';
+    final downloadsDir = Directory(p.join(home, 'Downloads'));
+    if (downloadsDir.existsSync()) {
+      _cachedOutputDir = downloadsDir.path;
+      return downloadsDir.path;
+    }
+    _cachedOutputDir = Directory.current.path;
+    return _cachedOutputDir!;
+  }
+
+  static Future<String> getOutputDir() async => getOutputDirSync();
 
   static Future<void> setOutputDir(String path) async {
-    _cliOutputDir = path;
-    try {
-      final configFile = _getConfigFile();
-      Map<String, dynamic> data = {};
-      if (configFile.existsSync()) {
-        try {
-          data = Map<String, dynamic>.from(
-              jsonDecode(configFile.readAsStringSync()));
-        } catch (_) {}
-      }
-      data[_key] = path;
-      configFile.parent.createSync(recursive: true);
-      configFile.writeAsStringSync(jsonEncode(data));
-    } catch (_) {}
-  }
-
-  static File _getConfigFile() {
-    final home = Platform.environment['HOME'] ??
-        Platform.environment['USERPROFILE'] ??
-        '.';
-    return File('$home/.config/vaivart/config.json');
+    _cachedOutputDir = path;
+    await EngineConfig.writeConfigValue(_key, path);
   }
 }

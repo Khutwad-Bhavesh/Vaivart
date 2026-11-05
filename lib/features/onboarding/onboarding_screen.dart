@@ -1,10 +1,10 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_typography.dart';
-import '../../core/engine/tool_resolver.dart';
 import '../../core/engine/binary_downloader_service.dart';
+import '../../core/engine/engine_config.dart';
+import '../../core/engine/tool_resolver.dart';
 
 class OnboardingScreen extends StatefulWidget {
   final VoidCallback onDone;
@@ -131,9 +131,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   Future<void> _finishOnboarding(int engineIndex) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('engine', engineIndex);
-    await prefs.setBool('onboarded', true);
+    await EngineConfig.setEngine(EngineType.values[engineIndex]);
+    await EngineConfig.setOnboarded(true);
+    if (!mounted) return;
     widget.onDone();
   }
 

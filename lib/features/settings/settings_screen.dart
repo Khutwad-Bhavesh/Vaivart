@@ -1,8 +1,8 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:path/path.dart' as p;
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_typography.dart';
 import '../../core/services/output_service.dart';
@@ -47,12 +47,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
+    final engine = await EngineConfig.getEngine();
     final dir = await OutputService.getOutputDir();
     final command = await EngineDownloader.getRecommendedInstallCommand();
+    if (!mounted) return;
 
     setState(() {
-      _engine = prefs.getInt('engine') ?? 0;
+      _engine = engine.index;
       _outputDir = dir;
       _installCommand = command;
     });
@@ -114,13 +115,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _setEngine(int val) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('engine', val);
+    await EngineConfig.setEngine(EngineType.values[val]);
+    if (!mounted) return;
     setState(() => _engine = val);
   }
 
   Future<void> _setFfmpegBuildType(int val) async {
     if (val == _ffmpegBuildType) return;
+    final previousBuild = FfmpegBuildType.values[_ffmpegBuildType];
     final newBuild = FfmpegBuildType.values[val];
     final isDownloaded =
         await BinaryDownloaderService.isToolDownloaded('ffmpeg');
@@ -164,6 +166,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
 
     await EngineConfig.setFfmpegBuildType(newBuild);
+    if (!mounted) return;
     setState(() => _ffmpegBuildType = val);
 
     if (isDownloaded) {
@@ -171,10 +174,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       try {
         final binDir = await ToolResolver.getAppBinDir();
         final info = BinaryDownloaderService.getDownloadInfo('ffmpeg',
-            buildType: FfmpegBuildType.values[_ffmpegBuildType == 0 ? 1 : 0]);
+            buildType: previousBuild);
         if (info != null) {
-          final oldBinary = File('${binDir.path}/${info.binaryFileName}');
-          final oldVersion = File('${binDir.path}/ffmpeg.version.json');
+          final oldBinary = File(p.join(binDir.path, info.binaryFileName));
+          final oldVersion = File(p.join(binDir.path, 'ffmpeg.version.json'));
           if (await oldBinary.exists()) await oldBinary.delete();
           if (await oldVersion.exists()) await oldVersion.delete();
           ToolResolver.clearCache();
@@ -188,6 +191,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final result = await FilePicker.getDirectoryPath();
     if (result == null) return;
     await OutputService.setOutputDir(result);
+    if (!mounted) return;
     setState(() => _outputDir = result);
   }
 
@@ -496,9 +500,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     ),
                                   ),
                                 ],
-                                const Spacer(),
+                                const SizedBox(width: 12),
                                 if (hasUpdate && !_isDownloadingTool) ...[
                                   GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
                                     onTap: () => _downloadTool(t.name),
                                     child: Container(
                                       padding: const EdgeInsets.symmetric(
@@ -530,6 +535,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 ] else if (canDownload &&
                                     !_isDownloadingTool) ...[
                                   GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
                                     onTap: () => _downloadTool(t.name),
                                     child: Container(
                                       padding: const EdgeInsets.symmetric(
@@ -557,17 +563,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   ),
                                   const SizedBox(width: 8),
                                 ],
-                                Text(
-                                  t.isInstalled
-                                      ? (t.path ?? 'Installed')
-                                      : 'Not Found',
-                                  style: AppTypography.caption.copyWith(
-                                    color: t.isInstalled
-                                        ? AppColors.teal
-                                        : textTertiary,
-                                    fontSize: 11,
+                                Expanded(
+                                  child: Align(
+                                    alignment: Alignment.centerRight,
+                                    child: Text(
+                                      t.isInstalled
+                                          ? (t.path ?? 'Installed')
+                                          : 'Not Found',
+                                      style: AppTypography.caption.copyWith(
+                                        color: t.isInstalled
+                                            ? AppColors.teal
+                                            : textTertiary,
+                                        fontSize: 11,
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
-                                  overflow: TextOverflow.ellipsis,
                                 ),
                               ],
                             ),
