@@ -7,21 +7,44 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'core/constants/app_colors.dart';
-import 'shared/widgets/app_sidebar.dart';
+import 'core/constants/app_typography.dart';
+import 'core/engine/engine_config.dart';
+import 'core/engine/update_checker_service.dart';
+import 'core/services/memory_optimizer.dart';
+import 'features/compression/compression_screen.dart';
 import 'features/converter/converter_screen.dart';
-import 'features/onboarding/onboarding_screen.dart';
 import 'features/history/history_screen.dart';
+import 'features/onboarding/onboarding_screen.dart';
 import 'features/pdf_tools/pdf_tools_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/video_tools/merge/video_merge_screen.dart';
-import 'features/compression/compression_screen.dart';
-import 'core/engine/update_checker_service.dart';
+import 'shared/widgets/app_sidebar.dart';
 
 class FileConverterApp extends StatelessWidget {
   const FileConverterApp({super.key});
+
+  static final ThemeData _lightTheme = ThemeData(
+    brightness: Brightness.light,
+    scaffoldBackgroundColor: AppColors.lightBg,
+    colorScheme: const ColorScheme.light(
+      primary: AppColors.teal,
+      surface: AppColors.lightBgSecondary,
+    ),
+    textTheme: AppTypography.applyTo(ThemeData.light().textTheme),
+    dividerColor: AppColors.lightBorder,
+  );
+
+  static final ThemeData _darkTheme = ThemeData(
+    brightness: Brightness.dark,
+    scaffoldBackgroundColor: AppColors.darkBg,
+    colorScheme: const ColorScheme.dark(
+      primary: AppColors.teal,
+      surface: AppColors.darkBgSecondary,
+    ),
+    textTheme: AppTypography.applyTo(ThemeData.dark().textTheme),
+    dividerColor: AppColors.darkBorder,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -29,33 +52,11 @@ class FileConverterApp extends StatelessWidget {
       title: 'Vaivart',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.system,
-      theme: _buildLight(),
-      darkTheme: _buildDark(),
+      theme: _lightTheme,
+      darkTheme: _darkTheme,
       home: const MainShell(),
     );
   }
-
-  ThemeData _buildLight() => ThemeData(
-        brightness: Brightness.light,
-        scaffoldBackgroundColor: AppColors.lightBg,
-        colorScheme: const ColorScheme.light(
-          primary: AppColors.teal,
-          surface: AppColors.lightBgSecondary,
-        ),
-        textTheme: GoogleFonts.interTextTheme(ThemeData.light().textTheme),
-        dividerColor: AppColors.lightBorder,
-      );
-
-  ThemeData _buildDark() => ThemeData(
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: AppColors.darkBg,
-        colorScheme: const ColorScheme.dark(
-          primary: AppColors.teal,
-          surface: AppColors.darkBgSecondary,
-        ),
-        textTheme: GoogleFonts.interTextTheme(ThemeData.dark().textTheme),
-        dividerColor: AppColors.darkBorder,
-      );
 }
 
 class MainShell extends StatefulWidget {
@@ -65,27 +66,30 @@ class MainShell extends StatefulWidget {
   State<MainShell> createState() => _MainShellState();
 }
 
-class _MainShellState extends State<MainShell> {
+class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   SidebarItem _selected = SidebarItem.converter;
-  bool _onboarded = false;
-  bool _loading = true;
+  late bool _onboarded;
 
   @override
   void initState() {
     super.initState();
-    _checkOnboarded();
+    WidgetsBinding.instance.addObserver(this);
+    _onboarded = EngineConfig.isOnboardedSync();
+    if (_onboarded) {
+      _checkForToolUpdates();
+    }
   }
 
-  Future<void> _checkOnboarded() async {
-    final prefs = await SharedPreferences.getInstance();
-    final onboarded = prefs.getBool('onboarded') ?? false;
-    setState(() {
-      _onboarded = onboarded;
-      _loading = false;
-    });
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
 
-    if (onboarded) {
-      _checkForToolUpdates();
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused) {
+      MemoryOptimizer.trim(force: true);
     }
   }
 
@@ -109,7 +113,10 @@ class _MainShellState extends State<MainShell> {
           action: SnackBarAction(
             label: 'Settings',
             textColor: AppColors.tealLight,
-            onPressed: () => setState(() => _selected = SidebarItem.settings),
+            onPressed: () {
+              if (!mounted) return;
+              setState(() => _selected = SidebarItem.settings);
+            },
           ),
         ),
       );
@@ -157,8 +164,6 @@ class _MainShellState extends State<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Scaffold(body: SizedBox());
-
     if (!_onboarded) {
       return OnboardingScreen(
         onDone: () => setState(() => _onboarded = true),
