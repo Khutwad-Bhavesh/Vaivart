@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:path/path.dart' as p;
 
 /// Represents a completed conversion log entry.
 class HistoryEntry {
@@ -29,26 +30,34 @@ class HistoryEntry {
       };
 
   factory HistoryEntry.fromJson(Map<String, dynamic> json) => HistoryEntry(
-        fileName: json['fileName'],
-        fromFormat: json['fromFormat'],
-        toFormat: json['toFormat'],
-        outputPath: json['outputPath'],
-        convertedAt: DateTime.parse(json['convertedAt']),
-        success: json['success'],
+        fileName: json['fileName'] as String? ?? '',
+        fromFormat: json['fromFormat'] as String? ?? '',
+        toFormat: json['toFormat'] as String? ?? '',
+        outputPath: json['outputPath'] as String? ?? '',
+        convertedAt: DateTime.tryParse(json['convertedAt'] as String? ?? '') ??
+            DateTime.now(),
+        success: json['success'] as bool? ?? false,
       );
 }
 
 class HistoryService {
+  static const int _maxEntries = 100;
+  static String? historyDirOverride;
+
   static Future<List<HistoryEntry>> getHistory() async {
     final file = _getHistoryFile();
-    if (!file.existsSync()) return [];
+    if (!await file.exists()) return [];
     try {
-      final raw = List<String>.from(jsonDecode(file.readAsStringSync()));
-      return raw
-          .map((e) => HistoryEntry.fromJson(jsonDecode(e)))
-          .toList()
-          .reversed
-          .toList();
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! List) return [];
+      final entries = <HistoryEntry>[];
+      for (final item in decoded) {
+        final map = _decodeEntryItem(item);
+        if (map != null) {
+          entries.add(HistoryEntry.fromJson(map));
+        }
+      }
+      return entries.reversed.toList();
     } catch (_) {
       return [];
     }
@@ -57,28 +66,50 @@ class HistoryService {
   static Future<void> addEntry(HistoryEntry entry) async {
     try {
       final file = _getHistoryFile();
-      List<String> raw = [];
-      if (file.existsSync()) {
-        raw = List<String>.from(jsonDecode(file.readAsStringSync()));
+      final items = <Map<String, dynamic>>[];
+      if (await file.exists()) {
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is List) {
+          for (final item in decoded) {
+            final map = _decodeEntryItem(item);
+            if (map != null) items.add(map);
+          }
+        }
       }
-      raw.add(jsonEncode(entry.toJson()));
-      if (raw.length > 100) raw.removeAt(0);
-      file.parent.createSync(recursive: true);
-      file.writeAsStringSync(jsonEncode(raw));
+      items.add(entry.toJson());
+      if (items.length > _maxEntries) {
+        items.removeRange(0, items.length - _maxEntries);
+      }
+      await file.parent.create(recursive: true);
+      await file.writeAsString(jsonEncode(items));
     } catch (_) {}
   }
 
   static Future<void> clearHistory() async {
     try {
       final file = _getHistoryFile();
-      if (file.existsSync()) file.deleteSync();
+      if (await file.exists()) await file.delete();
     } catch (_) {}
+  }
+
+  static Map<String, dynamic>? _decodeEntryItem(dynamic item) {
+    try {
+      if (item is Map<String, dynamic>) return item;
+      if (item is Map) return Map<String, dynamic>.from(item);
+      if (item is String) {
+        final inner = jsonDecode(item);
+        if (inner is Map) return Map<String, dynamic>.from(inner);
+      }
+    } catch (_) {}
+    return null;
   }
 
   static File _getHistoryFile() {
     final home = Platform.environment['HOME'] ??
         Platform.environment['USERPROFILE'] ??
         '.';
-    return File('$home/.config/vaivart/history.json');
+    return File(p.join(
+        historyDirOverride ?? p.join(home, '.config', 'vaivart'),
+        'history.json'));
   }
 }
