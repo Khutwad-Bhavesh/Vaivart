@@ -113,6 +113,7 @@ class QueueItemTile extends StatelessWidget {
           _StatusDot(status: job.status),
           const SizedBox(width: 8),
           GestureDetector(
+            behavior: HitTestBehavior.opaque,
             onTap: onRemove,
             child: Icon(Icons.close, size: 14, color: textTertiary),
           ),
@@ -152,23 +153,23 @@ class _FilePill extends StatelessWidget {
       case 'png':
       case 'webp':
       case 'bmp':
-        return [AppColors.imgBg, AppColors.imgFg];
+        return const [AppColors.imgBg, AppColors.imgFg];
       case 'pdf':
-        return [AppColors.pdfBg, AppColors.pdfFg];
+        return const [AppColors.pdfBg, AppColors.pdfFg];
       case 'docx':
       case 'doc':
-        return [AppColors.docBg, AppColors.docFg];
+        return const [AppColors.docBg, AppColors.docFg];
       case 'csv':
       case 'xlsx':
-        return [AppColors.csvBg, AppColors.csvFg];
+        return const [AppColors.csvBg, AppColors.csvFg];
       case 'mp4':
       case 'avi':
       case 'mkv':
       case 'webm':
       case 'mov':
-        return [AppColors.vidBg, AppColors.vidFg];
+        return const [AppColors.vidBg, AppColors.vidFg];
       default:
-        return [AppColors.lightBgTertiary, AppColors.lightTextSecondary];
+        return const [AppColors.lightBgTertiary, AppColors.lightTextSecondary];
     }
   }
 }

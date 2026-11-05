@@ -31,6 +31,428 @@ class ConversionJob {
     '640x480',
   ];
 
+  static const Set<String> _videoExtensions = {
+    'mp4',
+    'avi',
+    'mkv',
+    'mov',
+    'webm',
+    'flv',
+    'wmv',
+    '3gp',
+    'vob',
+    'mts',
+    'm2ts',
+    'ts',
+    'divx',
+    'asf',
+    'recordly',
+  };
+
+  static const Set<String> _imageExtensions = {
+    'jpg',
+    'jpeg',
+    'png',
+    'webp',
+    'bmp',
+    'tiff',
+    'tif',
+    'gif',
+    'tga',
+    'ico',
+    'cur',
+    'pvr',
+    'exr',
+    'psd',
+    'svg',
+    'heic',
+  };
+
+  static const List<String> _pdfOnly = ['PDF'];
+  static const List<String> _resTresTargets = [
+    'PNG',
+    'JPG',
+    'WEBP',
+    'BMP',
+    'TIFF',
+    'TGA',
+  ];
+  static const List<String> _pnmExrPsdTargets = [
+    'PNG',
+    'JPG',
+    'BMP',
+    'TIFF',
+    'WEBP',
+    'TGA',
+    'RES',
+    'TRES',
+  ];
+  static const List<String> _altVideoTargets = [
+    'MP4',
+    'AVI',
+    'MKV',
+    'WEBM',
+    'MOV',
+    'FLV',
+    'WMV',
+    'GIF',
+    'MP3',
+  ];
+  static const List<String> _shortAudioTargets = [
+    'MP3',
+    'WAV',
+    'OGG',
+    'FLAC',
+    'AAC',
+    'M4A',
+    'OPUS',
+  ];
+
+  static const Map<String, List<String>> _formatMap = {
+    // ── Images ──
+    'jpg': [
+      'PNG',
+      'WEBP',
+      'BMP',
+      'TIFF',
+      'GIF',
+      'TGA',
+      'ICO',
+      'RES',
+      'TRES',
+      'PDF',
+    ],
+    'jpeg': [
+      'PNG',
+      'WEBP',
+      'BMP',
+      'TIFF',
+      'GIF',
+      'TGA',
+      'ICO',
+      'RES',
+      'TRES',
+      'PDF',
+    ],
+    'png': [
+      'JPG',
+      'WEBP',
+      'BMP',
+      'TIFF',
+      'GIF',
+      'TGA',
+      'ICO',
+      'RES',
+      'TRES',
+      'PDF',
+    ],
+    'webp': ['JPG', 'PNG', 'BMP', 'TIFF', 'TGA', 'RES', 'TRES', 'PDF'],
+    'bmp': ['JPG', 'PNG', 'WEBP', 'TIFF', 'TGA', 'RES', 'TRES', 'PDF'],
+    'tiff': ['JPG', 'PNG', 'WEBP', 'BMP', 'TGA', 'RES', 'TRES', 'PDF'],
+    'tif': ['JPG', 'PNG', 'WEBP', 'BMP', 'TGA', 'RES', 'TRES', 'PDF'],
+    'gif': ['JPG', 'PNG', 'WEBP', 'BMP', 'TIFF', 'TGA', 'RES', 'TRES'],
+    'ico': ['PNG', 'JPG', 'BMP', 'TGA', 'RES', 'TRES'],
+    'heic': ['JPG', 'PNG', 'WEBP', 'BMP', 'RES', 'TRES'],
+    'svg': ['PNG', 'JPG', 'RES', 'TRES', 'PDF'],
+    'tga': ['PNG', 'JPG', 'BMP', 'TIFF', 'WEBP', 'RES', 'TRES'],
+    'psd': _pnmExrPsdTargets,
+    'pnm': _pnmExrPsdTargets,
+    'pbm': _pnmExrPsdTargets,
+    'pgm': _pnmExrPsdTargets,
+    'ppm': _pnmExrPsdTargets,
+    'exr': _pnmExrPsdTargets,
+    'pvr': ['PNG', 'JPG', 'BMP', 'TIFF', 'RES', 'TRES'],
+    'cur': ['PNG', 'JPG', 'BMP', 'RES', 'TRES'],
+    'res': _resTresTargets,
+    'tres': _resTresTargets,
+
+    // ── Video ──
+    'mp4': [
+      'AVI',
+      'MKV',
+      'WEBM',
+      'MOV',
+      'FLV',
+      'WMV',
+      '3GP',
+      'VOB',
+      'TS',
+      'GIF',
+      'MP3',
+    ],
+    'avi': [
+      'MP4',
+      'MKV',
+      'WEBM',
+      'MOV',
+      'FLV',
+      'WMV',
+      '3GP',
+      'VOB',
+      'TS',
+      'GIF',
+      'MP3',
+    ],
+    'mkv': [
+      'MP4',
+      'AVI',
+      'WEBM',
+      'MOV',
+      'FLV',
+      'WMV',
+      '3GP',
+      'VOB',
+      'TS',
+      'GIF',
+      'MP3',
+    ],
+    'mov': [
+      'MP4',
+      'AVI',
+      'MKV',
+      'WEBM',
+      'FLV',
+      'WMV',
+      '3GP',
+      'VOB',
+      'TS',
+      'GIF',
+      'MP3',
+    ],
+    'webm': [
+      'MP4',
+      'AVI',
+      'MKV',
+      'MOV',
+      'FLV',
+      'WMV',
+      '3GP',
+      'VOB',
+      'TS',
+      'GIF',
+      'MP3',
+    ],
+    'recordly': [
+      'MP4',
+      'MKV',
+      'AVI',
+      'WEBM',
+      'MOV',
+      'FLV',
+      'WMV',
+      '3GP',
+      'GIF',
+      'MP3',
+      'WAV',
+    ],
+    'flv': [
+      'MP4',
+      'AVI',
+      'MKV',
+      'WEBM',
+      'MOV',
+      'WMV',
+      '3GP',
+      'VOB',
+      'TS',
+      'GIF',
+      'MP3',
+    ],
+    'wmv': [
+      'MP4',
+      'AVI',
+      'MKV',
+      'WEBM',
+      'MOV',
+      'FLV',
+      '3GP',
+      'VOB',
+      'TS',
+      'GIF',
+      'MP3',
+    ],
+    '3gp': [
+      'MP4',
+      'AVI',
+      'MKV',
+      'WEBM',
+      'MOV',
+      'FLV',
+      'WMV',
+      'VOB',
+      'TS',
+      'GIF',
+      'MP3',
+    ],
+    'vob': [
+      'MP4',
+      'AVI',
+      'MKV',
+      'WEBM',
+      'MOV',
+      'FLV',
+      'WMV',
+      '3GP',
+      'TS',
+      'GIF',
+      'MP3',
+    ],
+    'mts': _altVideoTargets,
+    'm2ts': _altVideoTargets,
+    'ts': _altVideoTargets,
+    'divx': _altVideoTargets,
+    'asf': _altVideoTargets,
+
+    // ── Audio ──
+    'mp3': [
+      'WAV',
+      'OGG',
+      'FLAC',
+      'AAC',
+      'M4A',
+      'WMA',
+      'AIFF',
+      'OPUS',
+      'AC3',
+      'AU',
+    ],
+    'wav': [
+      'MP3',
+      'OGG',
+      'FLAC',
+      'AAC',
+      'M4A',
+      'WMA',
+      'AIFF',
+      'OPUS',
+      'AC3',
+      'AU',
+    ],
+    'ogg': [
+      'MP3',
+      'WAV',
+      'FLAC',
+      'AAC',
+      'M4A',
+      'WMA',
+      'AIFF',
+      'OPUS',
+      'AC3',
+      'AU',
+    ],
+    'flac': [
+      'MP3',
+      'WAV',
+      'OGG',
+      'AAC',
+      'M4A',
+      'WMA',
+      'AIFF',
+      'OPUS',
+      'AC3',
+      'AU',
+    ],
+    'aac': [
+      'MP3',
+      'WAV',
+      'OGG',
+      'FLAC',
+      'M4A',
+      'WMA',
+      'AIFF',
+      'OPUS',
+      'AC3',
+      'AU',
+    ],
+    'm4a': [
+      'MP3',
+      'WAV',
+      'OGG',
+      'FLAC',
+      'AAC',
+      'WMA',
+      'AIFF',
+      'OPUS',
+      'AC3',
+      'AU',
+    ],
+    'wma': [
+      'MP3',
+      'WAV',
+      'OGG',
+      'FLAC',
+      'AAC',
+      'M4A',
+      'AIFF',
+      'OPUS',
+      'AC3',
+      'AU',
+    ],
+    'aiff': [
+      'MP3',
+      'WAV',
+      'OGG',
+      'FLAC',
+      'AAC',
+      'M4A',
+      'WMA',
+      'OPUS',
+      'AC3',
+      'AU',
+    ],
+    'opus': [
+      'MP3',
+      'WAV',
+      'OGG',
+      'FLAC',
+      'AAC',
+      'M4A',
+      'WMA',
+      'AIFF',
+      'AC3',
+      'AU',
+    ],
+    'amr': _shortAudioTargets,
+    'ac3': ['MP3', 'WAV', 'OGG', 'FLAC', 'AAC', 'M4A', 'WMA', 'AIFF', 'OPUS'],
+    'au': _shortAudioTargets,
+    'snd': _shortAudioTargets,
+    'dts': ['MP3', 'WAV', 'OGG', 'FLAC', 'AAC', 'M4A', 'AC3'],
+    'ra': ['MP3', 'WAV', 'OGG', 'FLAC', 'AAC'],
+    'ram': ['MP3', 'WAV', 'OGG', 'FLAC', 'AAC'],
+
+    // ── Documents ──
+    'pdf': ['DOCX', 'MD', 'PNG', 'JPG'],
+    'docx': _pdfOnly,
+    'doc': _pdfOnly,
+    'txt': _pdfOnly,
+    'md': _pdfOnly,
+    'markdown': _pdfOnly,
+    'html': _pdfOnly,
+    'htm': _pdfOnly,
+    'rtf': _pdfOnly,
+    'odt': _pdfOnly,
+    'odp': _pdfOnly,
+    'pptx': _pdfOnly,
+    'ppt': _pdfOnly,
+    'epub': _pdfOnly,
+    'xml': _pdfOnly,
+    'json': ['PDF', 'CSV'],
+    'yaml': _pdfOnly,
+    'yml': _pdfOnly,
+    'log': _pdfOnly,
+    'ps': _pdfOnly,
+    'xps': _pdfOnly,
+    'oxps': _pdfOnly,
+    'djvu': _pdfOnly,
+    'djv': _pdfOnly,
+
+    // ── Data ──
+    'csv': ['XLSX', 'JSON', 'TSV', 'PDF'],
+    'xlsx': ['CSV', 'JSON'],
+    'tsv': ['CSV'],
+    'ods': ['CSV', 'XLSX'],
+  };
+
   const ConversionJob({
     required this.sourcePath,
     required this.fileName,
@@ -41,52 +463,13 @@ class ConversionJob {
     this.status = JobStatus.waiting,
   });
 
-  bool get isVideo {
-    final ext = extension.toLowerCase();
-    return const {
-      'mp4',
-      'avi',
-      'mkv',
-      'mov',
-      'webm',
-      'flv',
-      'wmv',
-      '3gp',
-      'vob',
-      'mts',
-      'm2ts',
-      'ts',
-      'divx',
-      'asf',
-      'recordly'
-    }.contains(ext);
-  }
+  bool get isVideo => _videoExtensions.contains(extension.toLowerCase());
 
-  bool get isImage {
-    final ext = extension.toLowerCase();
-    return const {
-      'jpg',
-      'jpeg',
-      'png',
-      'webp',
-      'bmp',
-      'tiff',
-      'tif',
-      'gif',
-      'tga',
-      'ico',
-      'cur',
-      'pvr',
-      'exr',
-      'psd',
-      'svg',
-      'heic'
-    }.contains(ext);
-  }
+  bool get isImage => _imageExtensions.contains(extension.toLowerCase());
 
   factory ConversionJob.fromFile(String path) {
     final name = p.basename(path);
-    final ext = p.extension(path).replaceAll('.', '').toUpperCase();
+    final ext = p.extension(path).replaceFirst('.', '').toUpperCase();
     final job = ConversionJob(
       sourcePath: path,
       fileName: name,
@@ -115,418 +498,6 @@ class ConversionJob {
     );
   }
 
-  List<String> get availableFormats {
-    switch (extension.toLowerCase()) {
-      // ── Images ──
-      case 'jpg':
-      case 'jpeg':
-        return [
-          'PNG',
-          'WEBP',
-          'BMP',
-          'TIFF',
-          'GIF',
-          'TGA',
-          'ICO',
-          'RES',
-          'TRES',
-          'PDF'
-        ];
-      case 'png':
-        return [
-          'JPG',
-          'WEBP',
-          'BMP',
-          'TIFF',
-          'GIF',
-          'TGA',
-          'ICO',
-          'RES',
-          'TRES',
-          'PDF'
-        ];
-      case 'webp':
-        return ['JPG', 'PNG', 'BMP', 'TIFF', 'TGA', 'RES', 'TRES', 'PDF'];
-      case 'bmp':
-        return ['JPG', 'PNG', 'WEBP', 'TIFF', 'TGA', 'RES', 'TRES', 'PDF'];
-      case 'tiff':
-      case 'tif':
-        return ['JPG', 'PNG', 'WEBP', 'BMP', 'TGA', 'RES', 'TRES', 'PDF'];
-      case 'gif':
-        return ['JPG', 'PNG', 'WEBP', 'BMP', 'TIFF', 'TGA', 'RES', 'TRES'];
-      case 'ico':
-        return ['PNG', 'JPG', 'BMP', 'TGA', 'RES', 'TRES'];
-      case 'heic':
-        return ['JPG', 'PNG', 'WEBP', 'BMP', 'RES', 'TRES'];
-      case 'svg':
-        return ['PNG', 'JPG', 'RES', 'TRES', 'PDF'];
-      case 'tga':
-        return ['PNG', 'JPG', 'BMP', 'TIFF', 'WEBP', 'RES', 'TRES'];
-      case 'psd':
-        return ['PNG', 'JPG', 'BMP', 'TIFF', 'WEBP', 'TGA', 'RES', 'TRES'];
-      case 'pnm':
-      case 'pbm':
-      case 'pgm':
-      case 'ppm':
-        return ['PNG', 'JPG', 'BMP', 'TIFF', 'WEBP', 'TGA', 'RES', 'TRES'];
-      case 'exr':
-        return ['PNG', 'JPG', 'BMP', 'TIFF', 'WEBP', 'TGA', 'RES', 'TRES'];
-      case 'pvr':
-        return ['PNG', 'JPG', 'BMP', 'TIFF', 'RES', 'TRES'];
-      case 'cur':
-        return ['PNG', 'JPG', 'BMP', 'RES', 'TRES'];
-      case 'res':
-        return ['PNG', 'JPG', 'WEBP', 'BMP', 'TIFF', 'TGA'];
-      case 'tres':
-        return ['PNG', 'JPG', 'WEBP', 'BMP', 'TIFF', 'TGA'];
-
-      // ── Video ──
-      case 'mp4':
-        return [
-          'AVI',
-          'MKV',
-          'WEBM',
-          'MOV',
-          'FLV',
-          'WMV',
-          '3GP',
-          'VOB',
-          'TS',
-          'GIF',
-          'MP3'
-        ];
-      case 'avi':
-        return [
-          'MP4',
-          'MKV',
-          'WEBM',
-          'MOV',
-          'FLV',
-          'WMV',
-          '3GP',
-          'VOB',
-          'TS',
-          'GIF',
-          'MP3'
-        ];
-      case 'mkv':
-        return [
-          'MP4',
-          'AVI',
-          'WEBM',
-          'MOV',
-          'FLV',
-          'WMV',
-          '3GP',
-          'VOB',
-          'TS',
-          'GIF',
-          'MP3'
-        ];
-      case 'mov':
-        return [
-          'MP4',
-          'AVI',
-          'MKV',
-          'WEBM',
-          'FLV',
-          'WMV',
-          '3GP',
-          'VOB',
-          'TS',
-          'GIF',
-          'MP3'
-        ];
-      case 'webm':
-        return [
-          'MP4',
-          'AVI',
-          'MKV',
-          'MOV',
-          'FLV',
-          'WMV',
-          '3GP',
-          'VOB',
-          'TS',
-          'GIF',
-          'MP3'
-        ];
-      case 'recordly':
-        return [
-          'MP4',
-          'MKV',
-          'AVI',
-          'WEBM',
-          'MOV',
-          'FLV',
-          'WMV',
-          '3GP',
-          'GIF',
-          'MP3',
-          'WAV'
-        ];
-      case 'flv':
-        return [
-          'MP4',
-          'AVI',
-          'MKV',
-          'WEBM',
-          'MOV',
-          'WMV',
-          '3GP',
-          'VOB',
-          'TS',
-          'GIF',
-          'MP3'
-        ];
-      case 'wmv':
-        return [
-          'MP4',
-          'AVI',
-          'MKV',
-          'WEBM',
-          'MOV',
-          'FLV',
-          '3GP',
-          'VOB',
-          'TS',
-          'GIF',
-          'MP3'
-        ];
-      case '3gp':
-        return [
-          'MP4',
-          'AVI',
-          'MKV',
-          'WEBM',
-          'MOV',
-          'FLV',
-          'WMV',
-          'VOB',
-          'TS',
-          'GIF',
-          'MP3'
-        ];
-      case 'vob':
-        return [
-          'MP4',
-          'AVI',
-          'MKV',
-          'WEBM',
-          'MOV',
-          'FLV',
-          'WMV',
-          '3GP',
-          'TS',
-          'GIF',
-          'MP3'
-        ];
-      case 'mts':
-      case 'm2ts':
-        return ['MP4', 'AVI', 'MKV', 'WEBM', 'MOV', 'FLV', 'WMV', 'GIF', 'MP3'];
-      case 'ts':
-        return ['MP4', 'AVI', 'MKV', 'WEBM', 'MOV', 'FLV', 'WMV', 'GIF', 'MP3'];
-      case 'divx':
-        return ['MP4', 'AVI', 'MKV', 'WEBM', 'MOV', 'FLV', 'WMV', 'GIF', 'MP3'];
-      case 'asf':
-        return ['MP4', 'AVI', 'MKV', 'WEBM', 'MOV', 'FLV', 'WMV', 'GIF', 'MP3'];
-
-      // ── Audio ──
-      case 'mp3':
-        return [
-          'WAV',
-          'OGG',
-          'FLAC',
-          'AAC',
-          'M4A',
-          'WMA',
-          'AIFF',
-          'OPUS',
-          'AC3',
-          'AU'
-        ];
-      case 'wav':
-        return [
-          'MP3',
-          'OGG',
-          'FLAC',
-          'AAC',
-          'M4A',
-          'WMA',
-          'AIFF',
-          'OPUS',
-          'AC3',
-          'AU'
-        ];
-      case 'ogg':
-        return [
-          'MP3',
-          'WAV',
-          'FLAC',
-          'AAC',
-          'M4A',
-          'WMA',
-          'AIFF',
-          'OPUS',
-          'AC3',
-          'AU'
-        ];
-      case 'flac':
-        return [
-          'MP3',
-          'WAV',
-          'OGG',
-          'AAC',
-          'M4A',
-          'WMA',
-          'AIFF',
-          'OPUS',
-          'AC3',
-          'AU'
-        ];
-      case 'aac':
-        return [
-          'MP3',
-          'WAV',
-          'OGG',
-          'FLAC',
-          'M4A',
-          'WMA',
-          'AIFF',
-          'OPUS',
-          'AC3',
-          'AU'
-        ];
-      case 'm4a':
-        return [
-          'MP3',
-          'WAV',
-          'OGG',
-          'FLAC',
-          'AAC',
-          'WMA',
-          'AIFF',
-          'OPUS',
-          'AC3',
-          'AU'
-        ];
-      case 'wma':
-        return [
-          'MP3',
-          'WAV',
-          'OGG',
-          'FLAC',
-          'AAC',
-          'M4A',
-          'AIFF',
-          'OPUS',
-          'AC3',
-          'AU'
-        ];
-      case 'aiff':
-        return [
-          'MP3',
-          'WAV',
-          'OGG',
-          'FLAC',
-          'AAC',
-          'M4A',
-          'WMA',
-          'OPUS',
-          'AC3',
-          'AU'
-        ];
-      case 'opus':
-        return [
-          'MP3',
-          'WAV',
-          'OGG',
-          'FLAC',
-          'AAC',
-          'M4A',
-          'WMA',
-          'AIFF',
-          'AC3',
-          'AU'
-        ];
-      case 'amr':
-        return ['MP3', 'WAV', 'OGG', 'FLAC', 'AAC', 'M4A', 'OPUS'];
-      case 'ac3':
-        return [
-          'MP3',
-          'WAV',
-          'OGG',
-          'FLAC',
-          'AAC',
-          'M4A',
-          'WMA',
-          'AIFF',
-          'OPUS'
-        ];
-      case 'au':
-      case 'snd':
-        return ['MP3', 'WAV', 'OGG', 'FLAC', 'AAC', 'M4A', 'OPUS'];
-      case 'dts':
-        return ['MP3', 'WAV', 'OGG', 'FLAC', 'AAC', 'M4A', 'AC3'];
-      case 'ra':
-      case 'ram':
-        return ['MP3', 'WAV', 'OGG', 'FLAC', 'AAC'];
-
-      // ── Documents ──
-      case 'pdf':
-        return ['DOCX', 'MD', 'PNG', 'JPG'];
-      case 'docx':
-      case 'doc':
-        return ['PDF'];
-      case 'txt':
-        return ['PDF'];
-      case 'md':
-      case 'markdown':
-        return ['PDF'];
-      case 'html':
-      case 'htm':
-        return ['PDF'];
-      case 'rtf':
-        return ['PDF'];
-      case 'odt':
-        return ['PDF'];
-      case 'odp':
-        return ['PDF'];
-      case 'pptx':
-      case 'ppt':
-        return ['PDF'];
-      case 'epub':
-        return ['PDF'];
-      case 'xml':
-        return ['PDF'];
-      case 'json':
-        return ['PDF', 'CSV'];
-      case 'yaml':
-      case 'yml':
-        return ['PDF'];
-      case 'log':
-        return ['PDF'];
-      case 'ps':
-        return ['PDF'];
-      case 'xps':
-      case 'oxps':
-        return ['PDF'];
-      case 'djvu':
-      case 'djv':
-        return ['PDF'];
-
-      // ── Data ──
-      case 'csv':
-        return ['XLSX', 'JSON', 'TSV', 'PDF'];
-      case 'xlsx':
-        return ['CSV', 'JSON'];
-      case 'tsv':
-        return ['CSV'];
-      case 'ods':
-        return ['CSV', 'XLSX'];
-
-      default:
-        return [];
-    }
-  }
+  List<String> get availableFormats =>
+      _formatMap[extension.toLowerCase()] ?? const [];
 }
