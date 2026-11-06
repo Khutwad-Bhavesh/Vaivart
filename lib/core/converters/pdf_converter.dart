@@ -1,8 +1,26 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:path/path.dart' as p;
 import '../engine/tool_resolver.dart';
+
+Future<String> _imageToPdfIsolate(
+    List<String> imagePaths, String outPath) async {
+  final pdf = pw.Document();
+
+  for (final imgPath in imagePaths) {
+    final bytes = File(imgPath).readAsBytesSync();
+    final image = pw.MemoryImage(bytes);
+    pdf.addPage(pw.Page(
+      pageFormat: PdfPageFormat.a4,
+      build: (_) => pw.Center(child: pw.Image(image, fit: pw.BoxFit.contain)),
+    ));
+  }
+
+  File(outPath).writeAsBytesSync(await pdf.save(), flush: true);
+  return outPath;
+}
 
 /// Performs PDF document generation from image sequences and document rendering.
 class PdfConverter {
@@ -10,21 +28,10 @@ class PdfConverter {
     required List<String> imagePaths,
     required String outputDir,
     required String baseName,
-  }) async {
-    final pdf = pw.Document();
-
-    for (final imgPath in imagePaths) {
-      final bytes = await File(imgPath).readAsBytes();
-      final image = pw.MemoryImage(bytes);
-      pdf.addPage(pw.Page(
-        pageFormat: PdfPageFormat.a4,
-        build: (_) => pw.Center(child: pw.Image(image, fit: pw.BoxFit.contain)),
-      ));
-    }
-
+  }) {
     final outPath = p.join(outputDir, '$baseName.pdf');
-    await File(outPath).writeAsBytes(await pdf.save());
-    return outPath;
+    final pathsCopy = List<String>.of(imagePaths);
+    return Isolate.run(() => _imageToPdfIsolate(pathsCopy, outPath));
   }
 
   static Future<String> pdfToImage({
@@ -34,8 +41,8 @@ class PdfConverter {
   }) async {
     final baseName = p.basenameWithoutExtension(sourcePath);
     final tf = targetFormat.toLowerCase();
-    
-    String device;
+
+    final String device;
     if (tf == 'jpg' || tf == 'jpeg') {
       device = 'jpeg';
     } else if (tf == 'png') {
@@ -49,12 +56,13 @@ class PdfConverter {
     }
 
     final outPath = p.join(outputDir, '$baseName.$tf');
-    final gs = await ToolResolver.findExecutable('gs') ?? 
-               await ToolResolver.findExecutable('gswin64c') ?? 
-               await ToolResolver.findExecutable('gswin32c');
-    
+    final gs = await ToolResolver.findExecutable('gs') ??
+        await ToolResolver.findExecutable('gswin64c') ??
+        await ToolResolver.findExecutable('gswin32c');
+
     if (gs == null) {
-      throw Exception('Ghostscript (gs) is required for PDF to Image conversion.');
+      throw Exception(
+          'Ghostscript (gs) is required for PDF to Image conversion.');
     }
 
     final result = await Process.run(gs, [
