@@ -1,24 +1,32 @@
-import 'dart:io';
-import 'dart:convert';
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:isolate';
 import 'package:excel/excel.dart';
+import 'package:path/path.dart' as p;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:path/path.dart' as p;
 
 Future<R> compute<Q, R>(FutureOr<R> Function(Q message) callback, Q message) {
   return Isolate.run(() => callback(message));
+}
+
+List<List<String>> _readCsvRows(String sourcePath) {
+  final content = File(sourcePath).readAsStringSync();
+  final lines = const LineSplitter().convert(content);
+  return lines.map((l) => l.split(',')).toList();
+}
+
+Excel _decodeExcelFile(String sourcePath) {
+  final bytes = File(sourcePath).readAsBytesSync();
+  return Excel.decodeBytes(bytes);
 }
 
 Map<String, dynamic> _csvToXlsxIsolate(Map<String, dynamic> args) {
   final sourcePath = args['sourcePath'] as String;
   final outPath = args['outPath'] as String;
 
-  final content = File(sourcePath).readAsStringSync();
-  final lines = const LineSplitter().convert(content);
-  final rows = lines.map((l) => l.split(',')).toList();
-
+  final rows = _readCsvRows(sourcePath);
   final excel = Excel.createExcel();
   final sheet = excel['Sheet1'];
 
@@ -28,7 +36,7 @@ Map<String, dynamic> _csvToXlsxIsolate(Map<String, dynamic> args) {
 
   final fileBytes = excel.save();
   if (fileBytes == null) throw Exception('Failed to encode xlsx');
-  File(outPath).writeAsBytesSync(fileBytes);
+  File(outPath).writeAsBytesSync(fileBytes, flush: true);
   return {'outPath': outPath};
 }
 
@@ -36,15 +44,20 @@ Map<String, dynamic> _xlsxToCsvIsolate(Map<String, dynamic> args) {
   final sourcePath = args['sourcePath'] as String;
   final outPath = args['outPath'] as String;
 
-  final bytes = File(sourcePath).readAsBytesSync();
-  final excel = Excel.decodeBytes(bytes);
+  final excel = _decodeExcelFile(sourcePath);
   final sheet = excel.tables.values.first;
+  final buffer = StringBuffer();
 
-  final rows = sheet.rows
-      .map((row) => row.map((cell) => cell?.value?.toString() ?? '').join(','))
-      .join('\n');
+  for (int r = 0; r < sheet.rows.length; r++) {
+    if (r > 0) buffer.write('\n');
+    final row = sheet.rows[r];
+    for (int c = 0; c < row.length; c++) {
+      if (c > 0) buffer.write(',');
+      buffer.write(_csvEscape(row[c]?.value?.toString() ?? ''));
+    }
+  }
 
-  File(outPath).writeAsStringSync(rows);
+  File(outPath).writeAsStringSync(buffer.toString(), flush: true);
   return {'outPath': outPath};
 }
 
@@ -52,8 +65,7 @@ Map<String, dynamic> _jsonToCsvIsolate(Map<String, dynamic> args) {
   final sourcePath = args['sourcePath'] as String;
   final outPath = args['outPath'] as String;
 
-  final content = File(sourcePath).readAsStringSync();
-  final decoded = jsonDecode(content);
+  final decoded = jsonDecode(File(sourcePath).readAsStringSync());
   if (decoded is! List || decoded.isEmpty) {
     throw Exception('JSON must be an array of objects');
   }
@@ -69,7 +81,7 @@ Map<String, dynamic> _jsonToCsvIsolate(Map<String, dynamic> args) {
     }
   }
 
-  File(outPath).writeAsStringSync(buffer.toString());
+  File(outPath).writeAsStringSync(buffer.toString(), flush: true);
   return {'outPath': outPath};
 }
 
@@ -77,8 +89,7 @@ Map<String, dynamic> _csvToJsonIsolate(Map<String, dynamic> args) {
   final sourcePath = args['sourcePath'] as String;
   final outPath = args['outPath'] as String;
 
-  final content = File(sourcePath).readAsStringSync();
-  final lines = const LineSplitter().convert(content);
+  final lines = const LineSplitter().convert(File(sourcePath).readAsStringSync());
   if (lines.isEmpty) throw Exception('CSV file is empty');
 
   final headers = lines.first.split(',').map((h) => h.trim()).toList();
@@ -94,8 +105,10 @@ Map<String, dynamic> _csvToJsonIsolate(Map<String, dynamic> args) {
     rows.add(row);
   }
 
-  File(outPath)
-      .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(rows));
+  File(outPath).writeAsStringSync(
+    const JsonEncoder.withIndent('  ').convert(rows),
+    flush: true,
+  );
   return {'outPath': outPath};
 }
 
@@ -103,14 +116,18 @@ Map<String, dynamic> _tsvToCsvIsolate(Map<String, dynamic> args) {
   final sourcePath = args['sourcePath'] as String;
   final outPath = args['outPath'] as String;
 
-  final content = File(sourcePath).readAsStringSync();
-  final lines = const LineSplitter().convert(content);
-  final csvLines = lines.map((line) {
-    final fields = line.split('\t');
-    return fields.map(_csvEscape).join(',');
-  }).join('\n');
+  final lines = const LineSplitter().convert(File(sourcePath).readAsStringSync());
+  final buffer = StringBuffer();
+  for (int i = 0; i < lines.length; i++) {
+    if (i > 0) buffer.write('\n');
+    final fields = lines[i].split('\t');
+    for (int j = 0; j < fields.length; j++) {
+      if (j > 0) buffer.write(',');
+      buffer.write(_csvEscape(fields[j]));
+    }
+  }
 
-  File(outPath).writeAsStringSync(csvLines);
+  File(outPath).writeAsStringSync(buffer.toString(), flush: true);
   return {'outPath': outPath};
 }
 
@@ -118,11 +135,14 @@ Map<String, dynamic> _csvToTsvIsolate(Map<String, dynamic> args) {
   final sourcePath = args['sourcePath'] as String;
   final outPath = args['outPath'] as String;
 
-  final content = File(sourcePath).readAsStringSync();
-  final lines = const LineSplitter().convert(content);
-  final tsvLines = lines.map((line) => line.split(',').join('\t')).join('\n');
+  final lines = const LineSplitter().convert(File(sourcePath).readAsStringSync());
+  final buffer = StringBuffer();
+  for (int i = 0; i < lines.length; i++) {
+    if (i > 0) buffer.write('\n');
+    buffer.write(lines[i].split(',').join('\t'));
+  }
 
-  File(outPath).writeAsStringSync(tsvLines);
+  File(outPath).writeAsStringSync(buffer.toString(), flush: true);
   return {'outPath': outPath};
 }
 
@@ -130,8 +150,7 @@ Map<String, dynamic> _xlsxToJsonIsolate(Map<String, dynamic> args) {
   final sourcePath = args['sourcePath'] as String;
   final outPath = args['outPath'] as String;
 
-  final bytes = File(sourcePath).readAsBytesSync();
-  final excel = Excel.decodeBytes(bytes);
+  final excel = _decodeExcelFile(sourcePath);
   final sheet = excel.tables.values.first;
   if (sheet.rows.isEmpty) throw Exception('Excel file is empty');
 
@@ -149,8 +168,10 @@ Map<String, dynamic> _xlsxToJsonIsolate(Map<String, dynamic> args) {
     rows.add(row);
   }
 
-  File(outPath)
-      .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(rows));
+  File(outPath).writeAsStringSync(
+    const JsonEncoder.withIndent('  ').convert(rows),
+    flush: true,
+  );
   return {'outPath': outPath};
 }
 
@@ -158,12 +179,10 @@ Future<Map<String, dynamic>> _csvToPdfIsolate(Map<String, dynamic> args) async {
   final sourcePath = args['sourcePath'] as String;
   final outPath = args['outPath'] as String;
 
-  final content = File(sourcePath).readAsStringSync();
-  final lines = const LineSplitter().convert(content);
-  final rows = lines.map((l) => l.split(',')).toList();
+  final rows = _readCsvRows(sourcePath);
+  if (rows.isEmpty) throw Exception('CSV file is empty');
 
   final pdf = pw.Document();
-  // Split into chunks of 30 rows per page
   for (var i = 0; i < rows.length; i += 30) {
     final chunk = rows.sublist(i, i + 30 > rows.length ? rows.length : i + 30);
     pdf.addPage(pw.Page(
@@ -179,7 +198,7 @@ Future<Map<String, dynamic>> _csvToPdfIsolate(Map<String, dynamic> args) async {
     ));
   }
 
-  File(outPath).writeAsBytesSync(await pdf.save());
+  File(outPath).writeAsBytesSync(await pdf.save(), flush: true);
   return {'outPath': outPath};
 }
 
