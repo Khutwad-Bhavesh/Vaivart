@@ -424,17 +424,6 @@ class TuiApp {
       stdout.writeln('${TuiAnsi.statusBadge("SUCCESS")} Output saved to:');
       stdout.writeln(
           '  ${TuiAnsi.bold}${TuiAnsi.skyBlue}$outPath${TuiAnsi.reset}');
-
-      await HistoryService.addEntry(
-        HistoryEntry(
-          fileName: fileName,
-          fromFormat: ext.toUpperCase(),
-          toFormat: targetFormat,
-          outputPath: outPath,
-          convertedAt: startTime,
-          success: true,
-        ),
-      );
       return true;
     } catch (e) {
       done = true;

@@ -125,17 +125,6 @@ Future<void> _handleConvertCli(List<String> args) async {
 
     stdout.writeln('\n${TuiAnsi.emerald}${TuiAnsi.bold}✔ Conversion successful!${TuiAnsi.reset}');
     stdout.writeln('  Output file: ${TuiAnsi.skyBlue}$outPath${TuiAnsi.reset}');
-
-    await HistoryService.addEntry(
-      HistoryEntry(
-        fileName: fileName,
-        fromFormat: ext.toUpperCase(),
-        toFormat: targetFormat,
-        outputPath: outPath,
-        convertedAt: startTime,
-        success: true,
-      ),
-    );
   } catch (e) {
     stdout.writeln('\n${TuiAnsi.coralRed}${TuiAnsi.bold}✖ Conversion failed!${TuiAnsi.reset}');
     stdout.writeln('  Reason: $e');
