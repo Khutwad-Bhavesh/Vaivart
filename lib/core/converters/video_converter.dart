@@ -1,9 +1,31 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
+import '../engine/tool_resolver.dart';
+import '../services/memory_optimizer.dart';
 import 'ffmpeg_kit_helper.dart';
 
-import '../engine/tool_resolver.dart';
+String? _extractRecordlyVideoIsolate(String sourcePath, String tempDirPath) {
+  final bytes = File(sourcePath).readAsBytesSync();
+  final archive = ZipDecoder().decodeBytes(bytes);
+  for (final archiveFile in archive) {
+    if (!archiveFile.isFile) continue;
+    final name = archiveFile.name.toLowerCase();
+    if (name.endsWith('.webm') ||
+        name.endsWith('.mp4') ||
+        name.endsWith('.mkv') ||
+        name.endsWith('.h264') ||
+        name.endsWith('.mov') ||
+        name.endsWith('.avi')) {
+      final extractedPath = p.join(tempDirPath, p.basename(archiveFile.name));
+      File(extractedPath)
+          .writeAsBytesSync(archiveFile.content as List<int>, flush: true);
+      return extractedPath;
+    }
+  }
+  return null;
+}
 
 /// Handles video format conversions, resolution scaling, GIF generation, and audio stream extraction.
 class VideoConverter {
@@ -13,40 +35,47 @@ class VideoConverter {
     required String outputDir,
     String? resolution,
   }) async {
-    final actualSourcePath = await unpackRecordlyIfNeeded(sourcePath);
-    final baseName = p.basenameWithoutExtension(sourcePath);
-    final outPath =
-        p.join(outputDir, '$baseName.${targetFormat.toLowerCase()}');
-    final args = _buildArgs(
-      sourcePath: actualSourcePath,
-      outPath: outPath,
-      targetFormat: targetFormat.toUpperCase(),
-      resolution: resolution,
-    );
+    final unpacked = await _unpackRecordlyWithCleanup(sourcePath);
+    try {
+      final actualSourcePath = unpacked.$1;
+      final baseName = p.basenameWithoutExtension(sourcePath);
+      final outPath =
+          p.join(outputDir, '$baseName.${targetFormat.toLowerCase()}');
+      final args = _buildArgs(
+        sourcePath: actualSourcePath,
+        outPath: outPath,
+        targetFormat: targetFormat.toUpperCase(),
+        resolution: resolution,
+      );
 
+      await _runFfmpeg(args, 'ffmpeg error');
+      return outPath;
+    } finally {
+      _deleteTempDir(unpacked.$2);
+    }
+  }
+
+  static Future<void> _runFfmpeg(List<String> args, String errorPrefix) async {
     if (Platform.isAndroid) {
-      // Use ffmpeg_kit on Android
       final cmd = args.join(' ');
       final session = await FFmpegKit.execute(cmd);
       final rc = await session.getReturnCode();
       if (!ReturnCode.isSuccess(rc)) {
         final logs = await session.getLogsAsString();
-        throw Exception('ffmpeg error: $logs');
+        throw Exception('$errorPrefix: $logs');
       }
-    } else {
-      // Desktop: ffmpeg resolved dynamically
-      final ffmpegPath = await ToolResolver.findExecutable('ffmpeg');
-      if (ffmpegPath == null) {
-        throw Exception(
-            'ffmpeg not found. Please install ffmpeg or check Settings.');
-      }
-      final result = await Process.run(ffmpegPath, args);
-      if (result.exitCode != 0) {
-        throw Exception('ffmpeg error: ${result.stderr}');
-      }
+      return;
     }
 
-    return outPath;
+    final ffmpegPath = await ToolResolver.findExecutable('ffmpeg');
+    if (ffmpegPath == null) {
+      throw Exception(
+          'ffmpeg not found. Please install ffmpeg or check Settings.');
+    }
+    final result = await Process.run(ffmpegPath, args);
+    if (result.exitCode != 0) {
+      throw Exception('$errorPrefix: ${result.stderr}');
+    }
   }
 
   static String? _getScaleFilter(String? resolution) {
@@ -198,32 +227,18 @@ class VideoConverter {
     required String targetFormat,
     required String outputDir,
   }) async {
-    final baseName = p.basenameWithoutExtension(sourcePath);
-    final outPath =
-        p.join(outputDir, '$baseName.${targetFormat.toLowerCase()}');
-    final args = ['-i', sourcePath, '-y', '-vn', outPath];
+    final unpacked = await _unpackRecordlyWithCleanup(sourcePath);
+    try {
+      final baseName = p.basenameWithoutExtension(sourcePath);
+      final outPath =
+          p.join(outputDir, '$baseName.${targetFormat.toLowerCase()}');
+      final args = ['-i', unpacked.$1, '-y', '-vn', outPath];
 
-    if (Platform.isAndroid) {
-      final cmd = args.join(' ');
-      final session = await FFmpegKit.execute(cmd);
-      final rc = await session.getReturnCode();
-      if (!ReturnCode.isSuccess(rc)) {
-        final logs = await session.getLogsAsString();
-        throw Exception('ffmpeg extract audio error: $logs');
-      }
-    } else {
-      final ffmpegPath = await ToolResolver.findExecutable('ffmpeg');
-      if (ffmpegPath == null) {
-        throw Exception(
-            'ffmpeg not found. Please install ffmpeg or check Settings.');
-      }
-      final result = await Process.run(ffmpegPath, args);
-      if (result.exitCode != 0) {
-        throw Exception('ffmpeg extract audio error: ${result.stderr}');
-      }
+      await _runFfmpeg(args, 'ffmpeg extract audio error');
+      return outPath;
+    } finally {
+      _deleteTempDir(unpacked.$2);
     }
-
-    return outPath;
   }
 
   static Future<String> mergeVideos({
@@ -233,96 +248,86 @@ class VideoConverter {
     if (sourcePaths.length < 2) {
       throw Exception('Need at least 2 videos to merge');
     }
-    
-    // Create a temporary list file for ffmpeg concat demuxer
+
     final tempDir = Directory.systemTemp.createTempSync('vaivart_video_merge');
-    final listFile = File(p.join(tempDir.path, 'list.txt'));
-    
-    final lines = sourcePaths.map((path) => "file '${path.replaceAll("'", "'\\''")}'");
-    listFile.writeAsStringSync(lines.join('\n'));
+    try {
+      final listFile = File(p.join(tempDir.path, 'list.txt'));
+      final lines = sourcePaths.map((path) {
+        final normalized =
+            Platform.isWindows ? path.replaceAll('\\', '/') : path;
+        return "file '${normalized.replaceAll("'", "'\\''")}'";
+      });
+      listFile.writeAsStringSync(lines.join('\n'));
 
-    final outPath = p.join(outputDir, 'merged_video_${DateTime.now().millisecondsSinceEpoch}.mp4');
-    
-    // We use the concat demuxer. It requires the videos to have the same codecs/parameters.
-    final args = ['-f', 'concat', '-safe', '0', '-i', listFile.path, '-c', 'copy', '-y', outPath];
+      final outPath = p.join(
+          outputDir, 'merged_video_${DateTime.now().millisecondsSinceEpoch}.mp4');
 
-    if (Platform.isAndroid) {
-      final cmd = args.join(' ');
-      final session = await FFmpegKit.execute(cmd);
-      final rc = await session.getReturnCode();
-      
-      // Cleanup temp
-      try { tempDir.deleteSync(recursive: true); } catch(_) {}
-      
-      if (!ReturnCode.isSuccess(rc)) {
-        final logs = await session.getLogsAsString();
-        throw Exception('ffmpeg merge error: $logs');
-      }
-    } else {
-      final ffmpegPath = await ToolResolver.findExecutable('ffmpeg');
-      if (ffmpegPath == null) {
-        try { tempDir.deleteSync(recursive: true); } catch(_) {}
-        throw Exception('ffmpeg not found. Please install ffmpeg or check Settings.');
-      }
-      final result = await Process.run(ffmpegPath, args);
-      
-      // Cleanup temp
-      try { tempDir.deleteSync(recursive: true); } catch(_) {}
-      
-      if (result.exitCode != 0) {
-        throw Exception('ffmpeg merge error: ${result.stderr}');
-      }
+      final args = [
+        '-f',
+        'concat',
+        '-safe',
+        '0',
+        '-i',
+        listFile.path,
+        '-c',
+        'copy',
+        '-y',
+        outPath
+      ];
+
+      await _runFfmpeg(args, 'ffmpeg merge error');
+      return outPath;
+    } finally {
+      _deleteTempDir(tempDir);
+      MemoryOptimizer.trim(force: true);
     }
-
-    return outPath;
   }
 
   static Future<String> unpackRecordlyIfNeeded(String sourcePath) async {
-    final ext = p.extension(sourcePath).toLowerCase();
-    if (ext != '.recordly') return sourcePath;
+    final result = await _unpackRecordlyWithCleanup(sourcePath);
+    return result.$1;
+  }
+
+  static Future<(String, Directory?)> _unpackRecordlyWithCleanup(
+      String sourcePath) async {
+    if (p.extension(sourcePath).toLowerCase() != '.recordly') {
+      return (sourcePath, null);
+    }
 
     final file = File(sourcePath);
-    if (!file.existsSync()) return sourcePath;
+    if (!await file.exists()) return (sourcePath, null);
 
     try {
-      final bytes = await file.readAsBytes();
-      // Check for ZIP magic bytes: PK\x03\x04
-      if (bytes.length >= 4 &&
-          bytes[0] == 0x50 &&
-          bytes[1] == 0x4B &&
-          bytes[2] == 0x03 &&
-          bytes[3] == 0x04) {
-        final archive = ZipDecoder().decodeBytes(bytes);
-        ArchiveFile? videoFile;
-        for (final archiveFile in archive) {
-          if (archiveFile.isFile) {
-            final name = archiveFile.name.toLowerCase();
-            if (name.endsWith('.webm') ||
-                name.endsWith('.mp4') ||
-                name.endsWith('.mkv') ||
-                name.endsWith('.h264') ||
-                name.endsWith('.mov') ||
-                name.endsWith('.avi')) {
-              videoFile = archiveFile;
-              break;
-            }
-          }
-        }
+      final raf = file.openSync(mode: FileMode.read);
+      final header = raf.readSync(4);
+      raf.closeSync();
 
-        if (videoFile != null) {
-          final tempDir =
-              await Directory.systemTemp.createTemp('recordly_unpack_');
-          final extractedPath =
-              p.join(tempDir.path, p.basename(videoFile.name));
-          await File(extractedPath)
-              .writeAsBytes(videoFile.content as List<int>);
-          return extractedPath;
+      // Check for ZIP magic bytes: PK\x03\x04
+      if (header.length == 4 &&
+          header[0] == 0x50 &&
+          header[1] == 0x4B &&
+          header[2] == 0x03 &&
+          header[3] == 0x04) {
+        final tempDir =
+            await Directory.systemTemp.createTemp('recordly_unpack_');
+        final extractedPath = await Isolate.run(
+            () => _extractRecordlyVideoIsolate(sourcePath, tempDir.path));
+        if (extractedPath != null) {
+          return (extractedPath, tempDir);
         }
+        _deleteTempDir(tempDir);
       }
     } catch (_) {
       // Fallback to direct file path
     }
 
-    return sourcePath;
+    return (sourcePath, null);
+  }
+
+  static void _deleteTempDir(Directory? dir) {
+    if (dir == null) return;
+    try {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    } catch (_) {}
   }
 }
