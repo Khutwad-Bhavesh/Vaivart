@@ -98,7 +98,10 @@ class ConverterDispatcher {
         : '$label requires Powerful or Manual engine.\nChange engine in Settings.';
   }
 
-  static Future<String> run(ConversionJob job) async {
+  static Future<String> run(
+    ConversionJob job, {
+    void Function(int pid)? onProcessPid,
+  }) async {
     final outputDir = await OutputService.getOutputDir();
     final ext = job.extension.toLowerCase();
     final target = (job.targetFormat ?? '').toUpperCase();
@@ -126,6 +129,7 @@ class ConverterDispatcher {
             sourcePath: job.sourcePath,
             targetFormat: target,
             outputDir: outputDir,
+            onProcessPid: onProcessPid,
           );
         } else {
           if (!EngineConfig.supportsVideo(engine)) {
@@ -136,6 +140,7 @@ class ConverterDispatcher {
             targetFormat: target,
             resolution: job.resolution,
             outputDir: outputDir,
+            onProcessPid: onProcessPid,
           );
         }
       }
@@ -149,6 +154,7 @@ class ConverterDispatcher {
           sourcePath: job.sourcePath,
           targetFormat: target,
           outputDir: outputDir,
+          onProcessPid: onProcessPid,
         );
       }
 

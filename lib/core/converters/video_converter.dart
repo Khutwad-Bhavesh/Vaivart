@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import '../engine/tool_resolver.dart';
 import '../services/memory_optimizer.dart';
 import 'ffmpeg_kit_helper.dart';
+import 'ffmpeg_process_runner.dart';
 
 String? _extractRecordlyVideoIsolate(String sourcePath, String tempDirPath) {
   final bytes = File(sourcePath).readAsBytesSync();
@@ -34,6 +35,7 @@ class VideoConverter {
     required String targetFormat,
     required String outputDir,
     String? resolution,
+    void Function(int pid)? onProcessPid,
   }) async {
     final unpacked = await _unpackRecordlyWithCleanup(sourcePath);
     try {
@@ -48,14 +50,18 @@ class VideoConverter {
         resolution: resolution,
       );
 
-      await _runFfmpeg(args, 'ffmpeg error');
+      await _runFfmpeg(args, 'ffmpeg error', onProcessPid: onProcessPid);
       return outPath;
     } finally {
       _deleteTempDir(unpacked.$2);
     }
   }
 
-  static Future<void> _runFfmpeg(List<String> args, String errorPrefix) async {
+  static Future<void> _runFfmpeg(
+    List<String> args,
+    String errorPrefix, {
+    void Function(int pid)? onProcessPid,
+  }) async {
     if (Platform.isAndroid) {
       final cmd = args.join(' ');
       final session = await FFmpegKit.execute(cmd);
@@ -72,10 +78,12 @@ class VideoConverter {
       throw Exception(
           'ffmpeg not found. Please install ffmpeg or check Settings.');
     }
-    final result = await Process.run(ffmpegPath, args);
-    if (result.exitCode != 0) {
-      throw Exception('$errorPrefix: ${result.stderr}');
-    }
+    await FfmpegProcessRunner.run(
+      ffmpegPath: ffmpegPath,
+      args: args,
+      errorPrefix: errorPrefix,
+      onPid: onProcessPid,
+    );
   }
 
   static String? _getScaleFilter(String? resolution) {
@@ -226,6 +234,7 @@ class VideoConverter {
     required String sourcePath,
     required String targetFormat,
     required String outputDir,
+    void Function(int pid)? onProcessPid,
   }) async {
     final unpacked = await _unpackRecordlyWithCleanup(sourcePath);
     try {
@@ -234,7 +243,8 @@ class VideoConverter {
           p.join(outputDir, '$baseName.${targetFormat.toLowerCase()}');
       final args = ['-i', unpacked.$1, '-y', '-vn', outPath];
 
-      await _runFfmpeg(args, 'ffmpeg extract audio error');
+      await _runFfmpeg(args, 'ffmpeg extract audio error',
+          onProcessPid: onProcessPid);
       return outPath;
     } finally {
       _deleteTempDir(unpacked.$2);
@@ -244,6 +254,7 @@ class VideoConverter {
   static Future<String> mergeVideos({
     required List<String> sourcePaths,
     required String outputDir,
+    void Function(int pid)? onProcessPid,
   }) async {
     if (sourcePaths.length < 2) {
       throw Exception('Need at least 2 videos to merge');
@@ -275,7 +286,7 @@ class VideoConverter {
         outPath
       ];
 
-      await _runFfmpeg(args, 'ffmpeg merge error');
+      await _runFfmpeg(args, 'ffmpeg merge error', onProcessPid: onProcessPid);
       return outPath;
     } finally {
       _deleteTempDir(tempDir);

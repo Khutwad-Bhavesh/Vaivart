@@ -8,10 +8,12 @@ library;
 
 import 'package:flutter/material.dart';
 import 'app.dart';
+import 'core/converters/ffmpeg_process_runner.dart';
 import 'core/services/memory_optimizer.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  FfmpegProcessRunner.debugLogger = debugPrint;
 
   // Vaivart renders vector icons and shapes rather than large photo grids;
   // cap Flutter's default 100 MiB ImageCache to 4 MiB to keep idle RAM lean.

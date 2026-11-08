@@ -1,8 +1,8 @@
 import 'dart:io';
 import 'package:path/path.dart' as p;
-import 'ffmpeg_kit_helper.dart';
-
 import '../engine/tool_resolver.dart';
+import 'ffmpeg_kit_helper.dart';
+import 'ffmpeg_process_runner.dart';
 
 /// Handles audio conversions using FFmpeg for various standard and legacy audio codecs.
 class AudioConverter {
@@ -10,6 +10,7 @@ class AudioConverter {
     required String sourcePath,
     required String targetFormat,
     required String outputDir,
+    void Function(int pid)? onProcessPid,
   }) async {
     final baseName = p.basenameWithoutExtension(sourcePath);
     final outPath =
@@ -33,10 +34,12 @@ class AudioConverter {
         throw Exception(
             'ffmpeg not found. Please install ffmpeg or check Settings.');
       }
-      final result = await Process.run(ffmpegPath, args);
-      if (result.exitCode != 0) {
-        throw Exception('ffmpeg audio error: ${result.stderr}');
-      }
+      await FfmpegProcessRunner.run(
+        ffmpegPath: ffmpegPath,
+        args: args,
+        errorPrefix: 'ffmpeg audio error',
+        onPid: onProcessPid,
+      );
     }
 
     return outPath;

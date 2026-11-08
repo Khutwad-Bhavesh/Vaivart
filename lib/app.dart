@@ -9,6 +9,7 @@ library;
 import 'package:flutter/material.dart';
 import 'core/constants/app_colors.dart';
 import 'core/constants/app_typography.dart';
+import 'core/converters/ffmpeg_process_runner.dart';
 import 'core/engine/engine_config.dart';
 import 'core/engine/update_checker_service.dart';
 import 'core/services/memory_optimizer.dart';
@@ -83,6 +84,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    FfmpegProcessRunner.killAll();
     super.dispose();
   }
 
