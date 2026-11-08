@@ -11,6 +11,7 @@ class ConversionJob {
   final String? targetFormat;
   final String? resolution;
   final JobStatus status;
+  final int? processPid;
 
   static const List<String> videoResolutions = [
     'Original',
@@ -461,6 +462,7 @@ class ConversionJob {
     this.targetFormat,
     this.resolution,
     this.status = JobStatus.waiting,
+    this.processPid,
   });
 
   bool get isVideo => _videoExtensions.contains(extension.toLowerCase());
@@ -486,6 +488,8 @@ class ConversionJob {
     String? targetFormat,
     String? resolution,
     JobStatus? status,
+    int? processPid,
+    bool clearProcessPid = false,
   }) {
     return ConversionJob(
       sourcePath: sourcePath,
@@ -495,6 +499,7 @@ class ConversionJob {
       targetFormat: targetFormat ?? this.targetFormat,
       resolution: resolution ?? this.resolution,
       status: status ?? this.status,
+      processPid: clearProcessPid ? null : (processPid ?? this.processPid),
     );
   }
 

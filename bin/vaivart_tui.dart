@@ -121,7 +121,11 @@ Future<void> _handleConvertCli(List<String> args) async {
       resolution: resolution,
     );
 
-    final outPath = await ConverterDispatcher.run(job);
+    final outPath = await ConverterDispatcher.run(
+      job,
+      onProcessPid: (pid) =>
+          stdout.writeln('  ${TuiAnsi.dim}FFmpeg PID (debug): $pid${TuiAnsi.reset}'),
+    );
 
     stdout.writeln('\n${TuiAnsi.emerald}${TuiAnsi.bold}✔ Conversion successful!${TuiAnsi.reset}');
     stdout.writeln('  Output file: ${TuiAnsi.skyBlue}$outPath${TuiAnsi.reset}');
@@ -181,7 +185,12 @@ Future<void> _handleMergeVideoCli(List<String> args) async {
   stdout.writeln('  Merging ${files.length} videos...');
 
   try {
-    final outPath = await VideoConverter.mergeVideos(sourcePaths: files, outputDir: targetDir);
+    final outPath = await VideoConverter.mergeVideos(
+      sourcePaths: files,
+      outputDir: targetDir,
+      onProcessPid: (pid) =>
+          stdout.writeln('  ${TuiAnsi.dim}FFmpeg PID (debug): $pid${TuiAnsi.reset}'),
+    );
     stdout.writeln('\n${TuiAnsi.emerald}${TuiAnsi.bold}✔ Merge successful!${TuiAnsi.reset}');
     stdout.writeln('  Output file: ${TuiAnsi.skyBlue}$outPath${TuiAnsi.reset}');
   } catch (e) {

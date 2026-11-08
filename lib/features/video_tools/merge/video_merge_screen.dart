@@ -3,8 +3,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_typography.dart';
-import '../../../core/services/output_service.dart';
+import '../../../core/converters/ffmpeg_process_runner.dart';
 import '../../../core/converters/video_converter.dart';
+import '../../../core/services/output_service.dart';
 
 class VideoMergeScreen extends StatefulWidget {
   const VideoMergeScreen({super.key});
@@ -16,6 +17,7 @@ class VideoMergeScreen extends StatefulWidget {
 class _VideoMergeScreenState extends State<VideoMergeScreen> {
   final List<String> _files = [];
   bool _merging = false;
+  int? _activePid;
   String? _result;
 
   Future<void> _pickFiles() async {
@@ -52,6 +54,7 @@ class _VideoMergeScreenState extends State<VideoMergeScreen> {
     if (_files.length < 2) return;
     setState(() {
       _merging = true;
+      _activePid = null;
       _result = null;
     });
     try {
@@ -59,6 +62,10 @@ class _VideoMergeScreenState extends State<VideoMergeScreen> {
       final out = await VideoConverter.mergeVideos(
         sourcePaths: _files,
         outputDir: outputDir,
+        onProcessPid: (pid) {
+          if (!mounted) return;
+          setState(() => _activePid = pid);
+        },
       );
       if (!mounted) return;
       setState(() => _result = out);
@@ -201,7 +208,11 @@ class _VideoMergeScreenState extends State<VideoMergeScreen> {
                     borderRadius: BorderRadius.circular(8)),
               ),
               child: Text(
-                _merging ? 'Merging...' : 'Merge Videos',
+                _merging
+                    ? (FfmpegProcessRunner.isDebugMode && _activePid != null
+                        ? 'Merging (PID $_activePid)...'
+                        : 'Merging...')
+                    : 'Merge Videos',
                 style: AppTypography.label.copyWith(color: AppColors.tealLight),
               ),
             ),

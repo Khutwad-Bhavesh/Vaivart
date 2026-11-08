@@ -93,10 +93,19 @@ class _ConverterScreenState extends State<ConverterScreen> {
         if (!mounted) return;
         if (_queue[i].status == JobStatus.done) continue;
 
-        setState(() =>
-            _queue[i] = _queue[i].copyWith(status: JobStatus.converting));
+        setState(() => _queue[i] = _queue[i].copyWith(
+              status: JobStatus.converting,
+              clearProcessPid: true,
+            ));
         try {
-          await ConverterDispatcher.run(_queue[i]);
+          await ConverterDispatcher.run(
+            _queue[i],
+            onProcessPid: (pid) {
+              if (!mounted) return;
+              setState(
+                  () => _queue[i] = _queue[i].copyWith(processPid: pid));
+            },
+          );
           if (!mounted) return;
           setState(() {
             _queue[i] = _queue[i].copyWith(status: JobStatus.done);

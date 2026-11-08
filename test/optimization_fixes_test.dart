@@ -5,6 +5,7 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import 'package:vaivart/core/converters/converter_dispatcher.dart';
 import 'package:vaivart/core/converters/document_converter.dart';
+import 'package:vaivart/core/converters/ffmpeg_process_runner.dart';
 import 'package:vaivart/core/converters/image_converter.dart';
 import 'package:vaivart/core/converters/pdf_converter.dart';
 import 'package:vaivart/core/converters/pdf_tools_converter.dart';
@@ -179,5 +180,49 @@ void main() {
 
   test('MemoryOptimizer.trim completes without throwing', () {
     expect(() => MemoryOptimizer.trim(force: true), returnsNormally);
+  });
+
+  test('FfmpegProcessRunner reports child PID in debug mode and cleans up', () async {
+    int? reportedPid;
+    final exe = Platform.isWindows ? 'cmd' : 'sh';
+    final okArgs = Platform.isWindows ? ['/c', 'echo ok'] : ['-c', 'echo ok'];
+
+    await FfmpegProcessRunner.run(
+      ffmpegPath: exe,
+      args: okArgs,
+      errorPrefix: 'test process',
+      onPid: (pid) => reportedPid = pid,
+    );
+
+    if (FfmpegProcessRunner.isDebugMode) {
+      expect(reportedPid, isNotNull);
+      expect(reportedPid!, greaterThan(0));
+    }
+    expect(FfmpegProcessRunner.activePids, isEmpty);
+
+    int? failedPid;
+    final failArgs = Platform.isWindows
+        ? ['/c', 'echo fail 1>&2 && exit /b 2']
+        : ['-c', 'echo fail >&2; exit 2'];
+
+    Object? caught;
+    try {
+      await FfmpegProcessRunner.run(
+        ffmpegPath: exe,
+        args: failArgs,
+        errorPrefix: 'test fail',
+        onPid: (pid) => failedPid = pid,
+      );
+    } catch (e) {
+      caught = e;
+    }
+
+    expect(caught, isNotNull);
+    if (FfmpegProcessRunner.isDebugMode) {
+      expect(failedPid, isNotNull);
+      expect(caught.toString(), contains('pid: $failedPid'));
+      expect(caught.toString(), contains('exitCode: 2'));
+    }
+    expect(FfmpegProcessRunner.activePids, isEmpty);
   });
 }

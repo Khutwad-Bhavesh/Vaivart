@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_typography.dart';
+import '../../../core/converters/ffmpeg_process_runner.dart';
 import '../../../core/models/conversion_job.dart';
 
 class QueueItemTile extends StatelessWidget {
@@ -110,6 +111,25 @@ class QueueItemTile extends StatelessWidget {
               ),
             ),
           const SizedBox(width: 8),
+          if (FfmpegProcessRunner.isDebugMode && job.processPid != null) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? AppColors.darkBgTertiary
+                    : AppColors.lightBgTertiary,
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                'PID ${job.processPid}',
+                style: AppTypography.caption.copyWith(
+                  color: textTertiary,
+                  fontSize: 10,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+          ],
           _StatusDot(status: job.status),
           const SizedBox(width: 8),
           GestureDetector(

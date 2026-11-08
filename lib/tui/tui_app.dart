@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:vaivart/core/converters/converter_dispatcher.dart';
+import 'package:vaivart/core/converters/ffmpeg_process_runner.dart';
 import 'package:vaivart/core/engine/engine_config.dart';
 import 'package:vaivart/core/engine/tool_resolver.dart';
 import 'package:vaivart/core/models/conversion_job.dart';
@@ -381,6 +382,7 @@ class TuiApp {
     final spinnerFrames = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
     int frameIdx = 0;
     bool done = false;
+    int? jobPid;
 
     // Start background animation ticker at 60ms interval
     final timer = Timer.periodic(const Duration(milliseconds: 60), (t) {
@@ -400,10 +402,14 @@ class TuiApp {
               : progress < 0.85
                   ? 'Applying transformation...'
                   : 'Finalizing output...';
+      final pidTag =
+          FfmpegProcessRunner.isDebugMode && jobPid != null
+              ? ' [PID $jobPid]'
+              : '';
 
       // \x1B[2K clears entire line, \r resets cursor position
       stdout.write(
-          '\x1B[2K\r${TuiAnsi.progressBar(progress)} $spinner ${TuiAnsi.cyan}$phase${TuiAnsi.reset} ${TuiAnsi.dim}(${elapsedSec}s)${TuiAnsi.reset}');
+          '\x1B[2K\r${TuiAnsi.progressBar(progress)} $spinner ${TuiAnsi.cyan}$phase${TuiAnsi.reset}$pidTag ${TuiAnsi.dim}(${elapsedSec}s)${TuiAnsi.reset}');
     });
 
     try {
@@ -411,7 +417,10 @@ class TuiApp {
         targetFormat: targetFormat,
         resolution: resolution,
       );
-      final outPath = await ConverterDispatcher.run(job);
+      final outPath = await ConverterDispatcher.run(
+        job,
+        onProcessPid: (pid) => jobPid = pid,
+      );
 
       done = true;
       timer.cancel();
