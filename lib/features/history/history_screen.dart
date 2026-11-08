@@ -33,6 +33,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   Future<void> _load() async {
     final entries = await HistoryService.getHistory();
+    if (!mounted) return;
     setState(() {
       _entries = entries;
       _filtered = entries;
@@ -56,6 +57,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   Future<void> _clearAll() async {
     await HistoryService.clearHistory();
+    if (!mounted) return;
     setState(() {
       _entries = [];
       _filtered = [];
@@ -91,6 +93,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               const Spacer(),
               if (_entries.isNotEmpty)
                 GestureDetector(
+                  behavior: HitTestBehavior.opaque,
                   onTap: _clearAll,
                   child: Text('Clear all',
                       style: AppTypography.caption
@@ -177,6 +180,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                   ),
                                 ),
                                 GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
                                   onTap: () => _openFolder(e.outputPath),
                                   child: Row(
                                     children: [

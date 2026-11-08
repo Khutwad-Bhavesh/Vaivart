@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:path/path.dart' as p;
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_typography.dart';
 import '../../../core/services/output_service.dart';
@@ -22,10 +23,10 @@ class _VideoMergeScreenState extends State<VideoMergeScreen> {
       allowMultiple: true,
       type: FileType.video,
     );
-    if (result == null) return;
+    if (result == null || !mounted) return;
     setState(() {
       _files.addAll(
-          result.files.map((f) => f.path!).where((p) => !_files.contains(p)));
+          result.files.map((f) => f.path!).where((path) => !_files.contains(path)));
     });
   }
 
@@ -59,11 +60,13 @@ class _VideoMergeScreenState extends State<VideoMergeScreen> {
         sourcePaths: _files,
         outputDir: outputDir,
       );
+      if (!mounted) return;
       setState(() => _result = out);
     } catch (e) {
+      if (!mounted) return;
       setState(() => _result = 'Error: $e');
     } finally {
-      setState(() => _merging = false);
+      if (mounted) setState(() => _merging = false);
     }
   }
 
@@ -121,7 +124,7 @@ class _VideoMergeScreenState extends State<VideoMergeScreen> {
                     itemCount: _files.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 6),
                     itemBuilder: (context, i) {
-                      final name = _files[i].split('/').last;
+                      final name = p.basename(_files[i]);
                       return Container(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 12, vertical: 10),

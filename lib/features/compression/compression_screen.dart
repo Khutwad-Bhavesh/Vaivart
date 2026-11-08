@@ -19,34 +19,62 @@ class _CompressionScreenState extends State<CompressionScreen> {
     _checkAndRedirect();
   }
 
+  Future<String?> _findWinrar() async {
+    if (Platform.isWindows) {
+      const candidates = [
+        r'C:\Program Files\WinRAR\WinRAR.exe',
+        r'C:\Program Files (x86)\WinRAR\WinRAR.exe',
+      ];
+      for (final path in candidates) {
+        if (await File(path).exists()) return path;
+      }
+    }
+    try {
+      final cmd = Platform.isWindows ? 'where' : 'which';
+      final result = await Process.run(cmd, ['winrar']);
+      if (result.exitCode == 0) {
+        final resolved = result.stdout
+            .toString()
+            .split(RegExp(r'\r?\n'))
+            .map((l) => l.trim())
+            .firstWhere((l) => l.isNotEmpty, orElse: () => '');
+        if (resolved.isNotEmpty) return resolved;
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<void> _checkAndRedirect() async {
     await Future.delayed(const Duration(milliseconds: 800));
     if (!mounted) return;
     setState(() => _checked = true);
 
-    final hasWinrar = await _winrarExists();
+    final winrarPath = await _findWinrar();
     if (!mounted) return;
 
-    if (hasWinrar) {
-      _launch('winrar');
+    if (winrarPath != null) {
+      _launch(winrarPath);
     }
   }
 
-  Future<bool> _winrarExists() async {
+  Future<void> _launch(String command) async {
     try {
-      final result = await Process.run('which', ['winrar']);
-      return result.exitCode == 0;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  void _launch(String command) async {
-    if (command == 'winrar') {
-      await Process.run('winrar', []);
-    } else {
-      await Process.run('xdg-open', ['https://www.win-rar.com']);
-    }
+      if (command == 'web') {
+        if (Platform.isWindows) {
+          await Process.start(
+              'cmd', ['/c', 'start', '', 'https://www.win-rar.com'],
+              mode: ProcessStartMode.detached);
+        } else if (Platform.isMacOS) {
+          await Process.start('open', ['https://www.win-rar.com'],
+              mode: ProcessStartMode.detached);
+        } else {
+          await Process.start('xdg-open', ['https://www.win-rar.com'],
+              mode: ProcessStartMode.detached);
+        }
+      } else {
+        await Process.start(command, [], mode: ProcessStartMode.detached);
+      }
+    } catch (_) {}
   }
 
   @override

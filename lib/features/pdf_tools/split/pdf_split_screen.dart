@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:path/path.dart' as p;
 import '../../../core/constants/app_colors.dart';
 import '../../../core/constants/app_typography.dart';
 import '../../../core/services/output_service.dart';
@@ -22,12 +23,19 @@ class _PdfSplitScreenState extends State<PdfSplitScreen> {
   bool _splitting = false;
   String? _result;
 
+  @override
+  void dispose() {
+    _rangeController.dispose();
+    _nController.dispose();
+    super.dispose();
+  }
+
   Future<void> _pickFile() async {
     final result = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['pdf'],
     );
-    if (result == null) return;
+    if (result == null || !mounted) return;
     setState(() => _filePath = result.files.first.path);
   }
 
@@ -59,11 +67,13 @@ class _PdfSplitScreenState extends State<PdfSplitScreen> {
             outputDir: outputDir,
           );
       }
+      if (!mounted) return;
       setState(() => _result = '✓ ${outputs.length} file(s) saved');
     } catch (e) {
+      if (!mounted) return;
       setState(() => _result = 'Error: $e');
     } finally {
-      setState(() => _splitting = false);
+      if (mounted) setState(() => _splitting = false);
     }
   }
 
@@ -105,7 +115,7 @@ class _PdfSplitScreenState extends State<PdfSplitScreen> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      _filePath?.split('/').last ?? 'Select a PDF',
+                      _filePath != null ? p.basename(_filePath!) : 'Select a PDF',
                       style: AppTypography.caption.copyWith(
                           color:
                               _filePath != null ? textPrimary : textTertiary),

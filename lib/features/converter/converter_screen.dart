@@ -1,9 +1,10 @@
-import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_typography.dart';
-import '../../core/models/conversion_job.dart';
 import '../../core/converters/converter_dispatcher.dart';
+import '../../core/models/conversion_job.dart';
+import '../../core/services/memory_optimizer.dart';
 import '../../core/services/output_service.dart';
 import 'widgets/drop_zone.dart';
 import 'widgets/queue_item_tile.dart';
@@ -17,19 +18,14 @@ class ConverterScreen extends StatefulWidget {
 
 class _ConverterScreenState extends State<ConverterScreen> {
   final List<ConversionJob> _queue = [];
-  String _outputDir = '';
+  late String _outputDir;
   int _doneCount = 0;
   bool _converting = false;
 
   @override
   void initState() {
     super.initState();
-    _loadOutputDir();
-  }
-
-  Future<void> _loadOutputDir() async {
-    final dir = await OutputService.getOutputDir();
-    setState(() => _outputDir = dir);
+    _outputDir = OutputService.getOutputDirSync();
   }
 
   Future<void> _pickFiles() async {
@@ -37,7 +33,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
       allowMultiple: true,
       type: FileType.any,
     );
-    if (result == null) return;
+    if (result == null || !mounted) return;
     setState(() {
       for (final f in result.files) {
         if (f.path != null) _queue.add(ConversionJob.fromFile(f.path!));
@@ -57,46 +53,71 @@ class _ConverterScreenState extends State<ConverterScreen> {
     final result = await FilePicker.getDirectoryPath();
     if (result == null) return;
     await OutputService.setOutputDir(result);
+    if (!mounted) return;
     setState(() => _outputDir = result);
   }
 
-  void _removeJob(int index) => setState(() => _queue.removeAt(index));
+  void _removeJob(int index) {
+    if (_converting) return;
+    setState(() => _queue.removeAt(index));
+  }
 
   void _updateFormat(int index, String format) {
-    setState(
-        () => _queue[index] = _queue[index].copyWith(targetFormat: format));
+    if (_converting) return;
+    setState(() => _queue[index] = _queue[index].copyWith(
+          targetFormat: format,
+          status: JobStatus.waiting,
+        ));
   }
 
   void _updateResolution(int index, String resolution) {
-    setState(
-        () => _queue[index] = _queue[index].copyWith(resolution: resolution));
+    if (_converting) return;
+    setState(() => _queue[index] = _queue[index].copyWith(
+          resolution: resolution,
+          status: JobStatus.waiting,
+        ));
   }
 
   Future<void> _convertAll() async {
+    if (_converting || _queue.isEmpty) return;
+
+    final alreadyDone =
+        _queue.where((j) => j.status == JobStatus.done).length;
     setState(() {
       _converting = true;
-      _doneCount = 0;
+      _doneCount = alreadyDone;
     });
-    for (int i = 0; i < _queue.length; i++) {
-      setState(
-          () => _queue[i] = _queue[i].copyWith(status: JobStatus.converting));
-      try {
-        await ConverterDispatcher.run(_queue[i]);
-        setState(() {
-          _queue[i] = _queue[i].copyWith(status: JobStatus.done);
-          _doneCount++;
-        });
-        await Future.delayed(const Duration(milliseconds: 100));
-      } catch (e) {
-        debugPrint('Conversion error: $e');
-        setState(
-            () => _queue[i] = _queue[i].copyWith(status: JobStatus.failed));
-        if (e.toString().contains('engine')) {
-          _showEngineError(e.toString().replaceAll('Exception: ', ''));
+
+    try {
+      for (int i = 0; i < _queue.length; i++) {
+        if (!mounted) return;
+        if (_queue[i].status == JobStatus.done) continue;
+
+        setState(() =>
+            _queue[i] = _queue[i].copyWith(status: JobStatus.converting));
+        try {
+          await ConverterDispatcher.run(_queue[i]);
+          if (!mounted) return;
+          setState(() {
+            _queue[i] = _queue[i].copyWith(status: JobStatus.done);
+            _doneCount++;
+          });
+        } catch (e) {
+          debugPrint('Conversion error: $e');
+          if (!mounted) return;
+          setState(
+              () => _queue[i] = _queue[i].copyWith(status: JobStatus.failed));
+          if (e.toString().contains('engine')) {
+            _showEngineError(e.toString().replaceAll('Exception: ', ''));
+          }
         }
       }
+    } finally {
+      MemoryOptimizer.trim(force: true);
+      if (mounted) {
+        setState(() => _converting = false);
+      }
     }
-    setState(() => _converting = false);
   }
 
   void _showEngineError(String message) {
@@ -123,7 +144,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: Text('OK', style: TextStyle(color: AppColors.teal)),
+            child: const Text('OK', style: TextStyle(color: AppColors.teal)),
           ),
         ],
       ),
@@ -147,6 +168,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
           DropZone(onFilesDropped: _addDroppedFiles, onBrowse: _pickFiles),
           const SizedBox(height: 10),
           GestureDetector(
+            behavior: HitTestBehavior.opaque,
             onTap: _pickOutputDir,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
