@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
+import '../services/android_bridge.dart';
 import 'tool_resolver.dart';
 
 enum EngineType { lightweight, powerful, manual }
@@ -27,14 +28,22 @@ class EngineConfig {
     _cachedOnboarded = null;
   }
 
-  static String get _homeDir =>
-      Platform.environment['HOME'] ??
-      Platform.environment['USERPROFILE'] ??
-      '.';
+  static String get homeDir {
+    if (Platform.isAndroid) {
+      return AndroidBridge.filesDir ??
+          Platform.environment['HOME'] ??
+          Directory.systemTemp.path;
+    }
+    return Platform.environment['HOME'] ??
+        Platform.environment['USERPROFILE'] ??
+        '.';
+  }
 
-  static File _getConfigFile() => File(p.join(
-      configDirOverride ?? p.join(_homeDir, '.config', 'vaivart'),
-      'config.json'));
+  static String getConfigDirPath() =>
+      configDirOverride ?? p.join(homeDir, '.config', 'vaivart');
+
+  static File _getConfigFile() =>
+      File(p.join(getConfigDirPath(), 'config.json'));
 
   static Map<String, dynamic> _readConfigSync() {
     if (_configCache != null) return _configCache!;
@@ -80,7 +89,7 @@ class EngineConfig {
       }
     } else if (Platform.isLinux) {
       final dataHome = Platform.environment['XDG_DATA_HOME'] ??
-          p.join(_homeDir, '.local', 'share');
+          p.join(homeDir, '.local', 'share');
       candidates.add(p.join(dataHome, 'com.vaivart.vaivart', 'shared_preferences.json'));
       candidates.add(p.join(dataHome, 'vaivart', 'shared_preferences.json'));
     }
