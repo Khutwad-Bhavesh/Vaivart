@@ -6,6 +6,7 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 import '../engine/tool_resolver.dart';
+import '../services/android_bridge.dart';
 
 Future<R> compute<Q, R>(FutureOr<R> Function(Q message) callback, Q message) {
   return Isolate.run(() => callback(message));
@@ -326,8 +327,38 @@ class ImageConverter {
     required String outputDir,
   }) async {
     final baseName = p.basenameWithoutExtension(sourcePath);
-    final outPath =
-        p.join(outputDir, '$baseName.${targetFormat.toLowerCase()}');
+    final tf = targetFormat.toLowerCase();
+    final outPath = p.join(outputDir, '$baseName.$tf');
+
+    if (Platform.isAndroid) {
+      if (tf == 'jpg' || tf == 'jpeg' || tf == 'png' || tf == 'webp') {
+        await AndroidBridge.decodeHeicToImage(
+          sourcePath: sourcePath,
+          outPath: outPath,
+          format: tf,
+        );
+        return outPath;
+      }
+      final tempDir = await Directory.systemTemp.createTemp('vaivart_heic_');
+      try {
+        final tempPng = p.join(tempDir.path, '$baseName.png');
+        await AndroidBridge.decodeHeicToImage(
+          sourcePath: sourcePath,
+          outPath: tempPng,
+          format: 'png',
+        );
+        return await convert(
+          sourcePath: tempPng,
+          targetFormat: targetFormat,
+          outputDir: outputDir,
+        );
+      } finally {
+        try {
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    }
+
     final binPath = await ToolResolver.findExecutable('heif-convert');
     if (binPath == null) {
       throw Exception('heif-convert not found. Please install libheif tools.');
@@ -344,6 +375,10 @@ class ImageConverter {
     required String targetFormat,
     required String outputDir,
   }) async {
+    if (Platform.isAndroid) {
+      throw Exception(
+          'SVG conversion is only supported on desktop (requires librsvg).');
+    }
     final baseName = p.basenameWithoutExtension(sourcePath);
     final outPath =
         p.join(outputDir, '$baseName.${targetFormat.toLowerCase()}');
