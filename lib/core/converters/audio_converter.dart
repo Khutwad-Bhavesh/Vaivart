@@ -21,8 +21,13 @@ class AudioConverter {
         targetFormat: targetFormat.toUpperCase());
 
     if (Platform.isAndroid) {
-      final cmd = args.join(' ');
-      final session = await FFmpegKit.execute(cmd);
+      final session = await FFmpegKit.executeWithArguments(args);
+      if (FfmpegProcessRunner.isDebugMode) {
+        final sid = await session.getSessionId();
+        if (sid is int && sid > 0) {
+          onProcessPid?.call(sid);
+        }
+      }
       final rc = await session.getReturnCode();
       if (!ReturnCode.isSuccess(rc)) {
         final logs = await session.getLogsAsString();
