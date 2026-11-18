@@ -4,6 +4,8 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:path/path.dart' as p;
 import '../engine/tool_resolver.dart';
+import '../services/android_bridge.dart';
+import 'image_converter.dart';
 
 Future<String> _imageToPdfIsolate(
     List<String> imagePaths, String outPath) async {
@@ -56,6 +58,36 @@ class PdfConverter {
     }
 
     final outPath = p.join(outputDir, '$baseName.$tf');
+
+    if (Platform.isAndroid) {
+      if (tf == 'jpg' || tf == 'jpeg' || tf == 'png') {
+        await AndroidBridge.renderPdfFirstPage(
+          sourcePath: sourcePath,
+          outPath: outPath,
+          format: tf,
+        );
+        return outPath;
+      }
+      final tempDir = await Directory.systemTemp.createTemp('vaivart_pdf_img_');
+      try {
+        final tempPng = p.join(tempDir.path, '$baseName.png');
+        await AndroidBridge.renderPdfFirstPage(
+          sourcePath: sourcePath,
+          outPath: tempPng,
+          format: 'png',
+        );
+        return await ImageConverter.convert(
+          sourcePath: tempPng,
+          targetFormat: targetFormat,
+          outputDir: outputDir,
+        );
+      } finally {
+        try {
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    }
+
     final gs = await ToolResolver.findExecutable('gs') ??
         await ToolResolver.findExecutable('gswin64c') ??
         await ToolResolver.findExecutable('gswin32c');
