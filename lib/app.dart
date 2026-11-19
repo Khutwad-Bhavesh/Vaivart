@@ -140,12 +140,14 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
     };
   }
 
-  // Bottom nav items for mobile — condensed to 4 tabs
+  // Bottom nav items for mobile — 5 concise tabs including Video Merge
   static const _bottomNavItems = [
     BottomNavigationBarItem(
         icon: Icon(Icons.swap_horiz_rounded), label: 'Convert'),
     BottomNavigationBarItem(
         icon: Icon(Icons.picture_as_pdf_outlined), label: 'PDF'),
+    BottomNavigationBarItem(
+        icon: Icon(Icons.video_library_outlined), label: 'Video'),
     BottomNavigationBarItem(
         icon: Icon(Icons.history_rounded), label: 'History'),
     BottomNavigationBarItem(
@@ -155,6 +157,7 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
   static const _bottomNavMap = [
     SidebarItem.converter,
     SidebarItem.pdfMerge,
+    SidebarItem.videoMerge,
     SidebarItem.history,
     SidebarItem.settings,
   ];
@@ -177,9 +180,9 @@ class _MainShellState extends State<MainShell> with WidgetsBindingObserver {
         final isMobile = constraints.maxWidth < 600;
 
         if (isMobile) {
-          // Mobile: bottom navigation
+          // Mobile: safe-area body + bottom navigation
           return Scaffold(
-            body: _buildScreen(),
+            body: SafeArea(child: _buildScreen()),
             bottomNavigationBar: BottomNavigationBar(
               currentIndex: _bottomNavIndex,
               onTap: (i) => setState(() => _selected = _bottomNavMap[i]),
