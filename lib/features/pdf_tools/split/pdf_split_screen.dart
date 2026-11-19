@@ -130,18 +130,18 @@ class _PdfSplitScreenState extends State<PdfSplitScreen> {
           Text('Split by',
               style: AppTypography.caption.copyWith(color: textTertiary)),
           const SizedBox(height: 8),
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
               _ModeChip(
                   label: 'Page range',
                   active: _mode == SplitMode.range,
                   onTap: () => setState(() => _mode = SplitMode.range)),
-              const SizedBox(width: 8),
               _ModeChip(
                   label: 'Every N pages',
                   active: _mode == SplitMode.everyN,
                   onTap: () => setState(() => _mode = SplitMode.everyN)),
-              const SizedBox(width: 8),
               _ModeChip(
                   label: 'Odd / Even',
                   active: _mode == SplitMode.oddEven,

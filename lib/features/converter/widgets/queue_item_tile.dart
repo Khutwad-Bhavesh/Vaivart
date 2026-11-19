@@ -27,118 +27,146 @@ class QueueItemTile extends StatelessWidget {
     final textTertiary =
         isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: bg,
-        border: Border.all(color: border, width: 0.5),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        children: [
-          _FilePill(ext: job.extension),
-          const SizedBox(width: 10),
-          Expanded(
+    final controls = <Widget>[
+      if (job.isVideo && onResolutionChanged != null)
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 90),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              border: Border.all(color: border, width: 0.5),
+              borderRadius: BorderRadius.circular(6),
+              color: isDark
+                  ? AppColors.darkBgTertiary
+                  : AppColors.lightBgSecondary,
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: job.resolution ?? 'Original',
+                isDense: true,
+                isExpanded: true,
+                style: AppTypography.caption
+                    .copyWith(color: textPrimary, fontSize: 11),
+                items: ConversionJob.videoResolutions
+                    .map((res) => DropdownMenuItem(
+                          value: res,
+                          child: Text(res == 'Original' ? 'Res: Auto' : res),
+                        ))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) onResolutionChanged!(v);
+                },
+              ),
+            ),
+          ),
+        ),
+      if (job.availableFormats.isNotEmpty)
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 90),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              border: Border.all(color: border, width: 0.5),
+              borderRadius: BorderRadius.circular(6),
+              color: isDark
+                  ? AppColors.darkBgTertiary
+                  : AppColors.lightBgSecondary,
+            ),
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<String>(
+                value: job.targetFormat ?? job.availableFormats.first,
+                isDense: true,
+                isExpanded: true,
+                style: AppTypography.caption.copyWith(color: textPrimary),
+                items: job.availableFormats
+                    .map((f) => DropdownMenuItem(value: f, child: Text('→ $f')))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) onFormatChanged(v);
+                },
+              ),
+            ),
+          ),
+        ),
+    ];
+
+    final pidBadge = (FfmpegProcessRunner.isDebugMode && job.processPid != null)
+        ? Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? AppColors.darkBgTertiary
+                  : AppColors.lightBgTertiary,
+              borderRadius: BorderRadius.circular(4),
+            ),
             child: Text(
-              job.fileName,
-              overflow: TextOverflow.ellipsis,
-              style: AppTypography.body
-                  .copyWith(color: textPrimary, fontWeight: FontWeight.w500),
+              'PID ${job.processPid}',
+              style: AppTypography.caption.copyWith(
+                color: textTertiary,
+                fontSize: 10,
+              ),
             ),
+          )
+        : null;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isCompact = constraints.maxWidth < 460;
+
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: bg,
+            border: Border.all(color: border, width: 0.5),
+            borderRadius: BorderRadius.circular(8),
           ),
-          if (job.isVideo && onResolutionChanged != null) ...[
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 90),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  border: Border.all(color: border, width: 0.5),
-                  borderRadius: BorderRadius.circular(6),
-                  color: isDark
-                      ? AppColors.darkBgTertiary
-                      : AppColors.lightBgSecondary,
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: job.resolution ?? 'Original',
-                    isDense: true,
-                    isExpanded: true,
-                    style: AppTypography.caption
-                        .copyWith(color: textPrimary, fontSize: 11),
-                    items: ConversionJob.videoResolutions
-                        .map((res) => DropdownMenuItem(
-                              value: res,
-                              child:
-                                  Text(res == 'Original' ? 'Res: Auto' : res),
-                            ))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) onResolutionChanged!(v);
-                    },
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  _FilePill(ext: job.extension),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      job.fileName,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.body.copyWith(
+                          color: textPrimary, fontWeight: FontWeight.w500),
+                    ),
                   ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-          ],
-          if (job.availableFormats.isNotEmpty)
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 90),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  border: Border.all(color: border, width: 0.5),
-                  borderRadius: BorderRadius.circular(6),
-                  color: isDark
-                      ? AppColors.darkBgTertiary
-                      : AppColors.lightBgSecondary,
-                ),
-                child: DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: job.targetFormat ?? job.availableFormats.first,
-                    isDense: true,
-                    isExpanded: true,
-                    style: AppTypography.caption.copyWith(color: textPrimary),
-                    items: job.availableFormats
-                        .map((f) =>
-                            DropdownMenuItem(value: f, child: Text('→ $f')))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) onFormatChanged(v);
-                    },
+                  if (!isCompact) ...[
+                    for (final c in controls) ...[
+                      c,
+                      const SizedBox(width: 6),
+                    ],
+                  ],
+                  if (pidBadge != null) ...[
+                    pidBadge,
+                    const SizedBox(width: 6),
+                  ],
+                  _StatusDot(status: job.status),
+                  const SizedBox(width: 8),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onRemove,
+                    child: Icon(Icons.close, size: 14, color: textTertiary),
                   ),
+                ],
+              ),
+              if (isCompact && controls.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: controls,
                 ),
-              ),
-            ),
-          const SizedBox(width: 8),
-          if (FfmpegProcessRunner.isDebugMode && job.processPid != null) ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? AppColors.darkBgTertiary
-                    : AppColors.lightBgTertiary,
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                'PID ${job.processPid}',
-                style: AppTypography.caption.copyWith(
-                  color: textTertiary,
-                  fontSize: 10,
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-          ],
-          _StatusDot(status: job.status),
-          const SizedBox(width: 8),
-          GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onRemove,
-            child: Icon(Icons.close, size: 14, color: textTertiary),
+              ],
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
