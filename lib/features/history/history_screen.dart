@@ -65,8 +65,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   void _openFolder(String path) {
-    final dir = File(path).parent.path;
-    ToolResolver.openFolder(dir);
+    final target = Platform.isAndroid ? path : File(path).parent.path;
+    ToolResolver.openFolder(target);
   }
 
   @override
