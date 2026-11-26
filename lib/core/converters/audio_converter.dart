@@ -1,46 +1,47 @@
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import '../engine/tool_resolver.dart';
-import 'ffmpeg_kit_helper.dart';
+import '../services/android_bridge.dart';
 import 'ffmpeg_process_runner.dart';
 
-/// Handles audio conversions using FFmpeg for various standard and legacy audio codecs.
+/// Handles audio conversions using Android native codecs/JNI or desktop FFmpeg.
 class AudioConverter {
   static Future<String> convert({
     required String sourcePath,
     required String targetFormat,
     required String outputDir,
+    String? jobId,
     void Function(int pid)? onProcessPid,
   }) async {
     final baseName = p.basenameWithoutExtension(sourcePath);
     final outPath =
         p.join(outputDir, '$baseName.${targetFormat.toLowerCase()}');
+
+    if (Platform.isAndroid) {
+      return await AndroidBridge.convertMedia(
+        jobId: jobId ?? 'audio_${DateTime.now().microsecondsSinceEpoch}',
+        sourcePath: sourcePath,
+        outPath: outPath,
+        targetFormat: targetFormat.toUpperCase(),
+      );
+    }
+
     final args = _buildArgs(
         sourcePath: sourcePath,
         outPath: outPath,
         targetFormat: targetFormat.toUpperCase());
 
-    if (Platform.isAndroid) {
-      final cmd = args.join(' ');
-      final session = await FFmpegKit.execute(cmd);
-      final rc = await session.getReturnCode();
-      if (!ReturnCode.isSuccess(rc)) {
-        final logs = await session.getLogsAsString();
-        throw Exception('ffmpeg audio error: $logs');
-      }
-    } else {
-      final ffmpegPath = await ToolResolver.findExecutable('ffmpeg');
-      if (ffmpegPath == null) {
-        throw Exception(
-            'ffmpeg not found. Please install ffmpeg or check Settings.');
-      }
-      await FfmpegProcessRunner.run(
-        ffmpegPath: ffmpegPath,
-        args: args,
-        errorPrefix: 'ffmpeg audio error',
-        onPid: onProcessPid,
-      );
+    final ffmpegPath = await ToolResolver.findExecutable('ffmpeg');
+    if (ffmpegPath == null) {
+      throw Exception(
+          'ffmpeg not found. Please install ffmpeg or check Settings.');
     }
+    await FfmpegProcessRunner.run(
+      ffmpegPath: ffmpegPath,
+      args: args,
+      errorPrefix: 'ffmpeg audio error',
+      onPid: onProcessPid,
+    );
 
     return outPath;
   }
