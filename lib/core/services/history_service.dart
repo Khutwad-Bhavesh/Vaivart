@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
+import '../engine/engine_config.dart';
 
 /// Represents a completed conversion log entry.
 class HistoryEntry {
@@ -8,6 +10,8 @@ class HistoryEntry {
   final String fromFormat;
   final String toFormat;
   final String outputPath;
+  final String? contentUri;
+  final String? displayPath;
   final DateTime convertedAt;
   final bool success;
 
@@ -16,15 +20,24 @@ class HistoryEntry {
     required this.fromFormat,
     required this.toFormat,
     required this.outputPath,
+    this.contentUri,
+    this.displayPath,
     required this.convertedAt,
     required this.success,
   });
+
+  String get openTarget => contentUri?.isNotEmpty == true ? contentUri! : outputPath;
+
+  String get readableLocation =>
+      displayPath?.isNotEmpty == true ? displayPath! : outputPath;
 
   Map<String, dynamic> toJson() => {
         'fileName': fileName,
         'fromFormat': fromFormat,
         'toFormat': toFormat,
         'outputPath': outputPath,
+        if (contentUri != null) 'contentUri': contentUri,
+        if (displayPath != null) 'displayPath': displayPath,
         'convertedAt': convertedAt.toIso8601String(),
         'success': success,
       };
@@ -34,6 +47,8 @@ class HistoryEntry {
         fromFormat: json['fromFormat'] as String? ?? '',
         toFormat: json['toFormat'] as String? ?? '',
         outputPath: json['outputPath'] as String? ?? '',
+        contentUri: json['contentUri'] as String?,
+        displayPath: json['displayPath'] as String?,
         convertedAt: DateTime.tryParse(json['convertedAt'] as String? ?? '') ??
             DateTime.now(),
         success: json['success'] as bool? ?? false,
@@ -43,6 +58,10 @@ class HistoryEntry {
 class HistoryService {
   static const int _maxEntries = 100;
   static String? historyDirOverride;
+  static final StreamController<void> _changes =
+      StreamController<void>.broadcast();
+
+  static Stream<void> get onChanged => _changes.stream;
 
   static Future<List<HistoryEntry>> getHistory() async {
     final file = _getHistoryFile();
@@ -82,6 +101,7 @@ class HistoryService {
       }
       await file.parent.create(recursive: true);
       await file.writeAsString(jsonEncode(items));
+      if (!_changes.isClosed) _changes.add(null);
     } catch (_) {}
   }
 
@@ -89,6 +109,7 @@ class HistoryService {
     try {
       final file = _getHistoryFile();
       if (await file.exists()) await file.delete();
+      if (!_changes.isClosed) _changes.add(null);
     } catch (_) {}
   }
 
@@ -105,11 +126,8 @@ class HistoryService {
   }
 
   static File _getHistoryFile() {
-    final home = Platform.environment['HOME'] ??
-        Platform.environment['USERPROFILE'] ??
-        '.';
     return File(p.join(
-        historyDirOverride ?? p.join(home, '.config', 'vaivart'),
+        historyDirOverride ?? EngineConfig.getConfigDirPath(),
         'history.json'));
   }
 }
