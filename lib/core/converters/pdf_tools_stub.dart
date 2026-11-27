@@ -19,6 +19,12 @@ class PdfDocument {
   void dispose() {}
 }
 
+class PdfTextExtractor {
+  final PdfDocument document;
+  PdfTextExtractor(this.document);
+  String extractText({int? startPageIndex, int? endPageIndex}) => '';
+}
+
 class _StubPages {
   int count = 0;
   dynamic operator [](int index) => _StubPage();

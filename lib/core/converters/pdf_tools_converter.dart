@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:isolate';
 import 'package:path/path.dart' as p;
+import '../services/android_bridge.dart';
 import '../services/memory_optimizer.dart';
 import 'pdf_tools_helper.dart';
 
@@ -13,6 +14,16 @@ void _appendTemplatePage(PdfDocument target, dynamic sourcePage) {
     Offset.zero,
     Size(clientSize.width, clientSize.height),
   );
+}
+
+int _getPageCountIsolate(String sourcePath) {
+  final bytes = File(sourcePath).readAsBytesSync();
+  final doc = PdfDocument(inputBytes: bytes);
+  try {
+    return doc.pages.count as int;
+  } finally {
+    doc.dispose();
+  }
 }
 
 Future<String> _mergeIsolate(List<String> sourcePaths, String outPath) async {
@@ -137,8 +148,15 @@ Future<List<String>> _splitOddEvenIsolate(
   }
 }
 
-/// Handles PDF manipulations such as document merging, page splitting, and page extraction.
+/// Handles PDF manipulations such as document merging, page splitting, and page counting.
 class PdfToolsConverter {
+  static Future<int> getPageCount(String sourcePath) async {
+    if (Platform.isAndroid) {
+      return AndroidBridge.getPdfPageCount(sourcePath);
+    }
+    return Isolate.run(() => _getPageCountIsolate(sourcePath));
+  }
+
   static Future<String> merge({
     required List<String> sourcePaths,
     required String outputDir,
