@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../engine/tool_resolver.dart';
+import 'pdf_font_loader.dart';
+import 'pdf_tools_helper.dart' as syncfusion;
 
 // Pre-compiled regular expressions to avoid per-line / per-block allocations.
 final _pdfStreamStartRe = RegExp(r'stream\r?\n');
@@ -35,7 +37,7 @@ final _htmlTagRe = RegExp(r'<[^>]+>');
 final _multiNewlineRe = RegExp(r'\n{3,}');
 final _bulletRe = RegExp(r'[\uF0B7\u2022\u25CF\u25AA\u25E6]\s*');
 
-String _sanitizeForPdf(String text) {
+String _sanitizeForFallbackPdf(String text) {
   return text
       .replaceAll('•', '-')
       .replaceAll('—', '--')
@@ -46,9 +48,69 @@ String _sanitizeForPdf(String text) {
       .replaceAll('’', "'");
 }
 
-Future<String> _writeTextLinesToPdf(String content, String outPath) async {
-  final pdf = pw.Document();
-  final lines = _sanitizeForPdf(content).split('\n');
+class _IsolateFonts {
+  final pw.ThemeData? theme;
+  final pw.Font mono;
+  final List<pw.Font> fallback;
+  final bool hasUnicodeFont;
+
+  const _IsolateFonts({
+    required this.theme,
+    required this.mono,
+    required this.fallback,
+    required this.hasUnicodeFont,
+  });
+}
+
+_IsolateFonts _buildIsolateFonts(PdfFontBundle bundle) {
+  pw.Font? toFont(Uint8List? bytes) {
+    if (bytes == null || bytes.isEmpty) return null;
+    return pw.Font.ttf(ByteData.sublistView(bytes));
+  }
+
+  final regular = toFont(bundle.regular);
+  final bold = toFont(bundle.bold);
+  final italic = toFont(bundle.italic);
+  final mono = toFont(bundle.mono) ?? pw.Font.courier();
+  final devanagari = toFont(bundle.devanagari);
+  final fallback = <pw.Font>[
+    if (devanagari != null) devanagari,
+  ];
+
+  if (regular != null) {
+    final theme = pw.ThemeData.withFont(
+      base: regular,
+      bold: bold ?? regular,
+      italic: italic ?? regular,
+      boldItalic: bold ?? regular,
+      fontFallback: fallback,
+    );
+    return _IsolateFonts(
+      theme: theme,
+      mono: mono,
+      fallback: fallback,
+      hasUnicodeFont: true,
+    );
+  }
+
+  return _IsolateFonts(
+    theme: null,
+    mono: mono,
+    fallback: fallback,
+    hasUnicodeFont: false,
+  );
+}
+
+Future<String> _writeTextLinesToPdf(
+  String content,
+  String outPath,
+  PdfFontBundle fontBundle,
+) async {
+  final fonts = _buildIsolateFonts(fontBundle);
+  final pdf = pw.Document(theme: fonts.theme);
+  final normalized =
+      fonts.hasUnicodeFont ? content : _sanitizeForFallbackPdf(content);
+  final lines = normalized.split('\n');
 
   for (var i = 0; i < lines.length; i += 40) {
     final end = i + 40 > lines.length ? lines.length : i + 40;
@@ -59,8 +121,13 @@ Future<String> _writeTextLinesToPdf(String content, String outPath) async {
       build: (_) => pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: chunk
-            .map((line) =>
-                pw.Text(line, style: const pw.TextStyle(fontSize: 11)))
+            .map((line) => pw.Text(
+                  line,
+                  style: pw.TextStyle(
+                    fontSize: 11,
+                    fontFallback: fonts.fallback,
+                  ),
+                ))
             .toList(),
       ),
     ));
@@ -70,12 +137,20 @@ Future<String> _writeTextLinesToPdf(String content, String outPath) async {
   return outPath;
 }
 
-Future<String> _txtToPdfIsolate(String sourcePath, String outPath) {
+Future<String> _txtToPdfIsolate(
+  String sourcePath,
+  String outPath,
+  PdfFontBundle fontBundle,
+) {
   final content = File(sourcePath).readAsStringSync();
-  return _writeTextLinesToPdf(content, outPath);
+  return _writeTextLinesToPdf(content, outPath, fontBundle);
 }
 
-Future<String> _htmlToPdfIsolate(String sourcePath, String outPath) {
+Future<String> _htmlToPdfIsolate(
+  String sourcePath,
+  String outPath,
+  PdfFontBundle fontBundle,
+) {
   final html = File(sourcePath).readAsStringSync();
   final text = html
       .replaceAll(_htmlStyleRe, '')
@@ -89,10 +164,14 @@ Future<String> _htmlToPdfIsolate(String sourcePath, String outPath) {
       .replaceAll('&gt;', '>')
       .replaceAll(_multiNewlineRe, '\n\n')
       .trim();
-  return _writeTextLinesToPdf(text, outPath);
+  return _writeTextLinesToPdf(text, outPath, fontBundle);
 }
 
-Future<String> _jsonToPdfIsolate(String sourcePath, String outPath) {
+Future<String> _jsonToPdfIsolate(
+  String sourcePath,
+  String outPath,
+  PdfFontBundle fontBundle,
+) {
   final raw = File(sourcePath).readAsStringSync();
   String prettyJson;
   try {
@@ -101,12 +180,17 @@ Future<String> _jsonToPdfIsolate(String sourcePath, String outPath) {
   } catch (_) {
     prettyJson = raw;
   }
-  return _writeTextLinesToPdf(prettyJson, outPath);
+  return _writeTextLinesToPdf(prettyJson, outPath, fontBundle);
 }
 
 List<pw.InlineSpan> _parseInlineSpans(
-    String rawText, pw.TextStyle base, pw.Font courier) {
-  final text = _sanitizeForPdf(rawText);
+  String rawText,
+  pw.TextStyle base,
+  pw.Font mono,
+  bool hasUnicodeFont,
+) {
+  final text =
+      hasUnicodeFont ? rawText : _sanitizeForFallbackPdf(rawText);
   final spans = <pw.InlineSpan>[];
 
   int cursor = 0;
@@ -120,8 +204,7 @@ List<pw.InlineSpan> _parseInlineSpans(
     if (raw.startsWith('`')) {
       spans.add(pw.TextSpan(
         text: raw.substring(1, raw.length - 1),
-        style: base.copyWith(
-            font: courier, fontSize: (base.fontSize ?? 11) - 1),
+        style: base.copyWith(font: mono, fontSize: (base.fontSize ?? 11) - 1),
       ));
     } else if (raw.startsWith('***')) {
       spans.add(pw.TextSpan(
@@ -150,10 +233,15 @@ List<pw.InlineSpan> _parseInlineSpans(
   return spans.isEmpty ? [pw.TextSpan(text: text, style: base)] : spans;
 }
 
-Future<String> _mdToPdfIsolate(String sourcePath, String outPath) async {
+Future<String> _mdToPdfIsolate(
+  String sourcePath,
+  String outPath,
+  PdfFontBundle fontBundle,
+) async {
   final lines = File(sourcePath).readAsStringSync().split('\n');
-  final pdf = pw.Document();
-  final courier = pw.Font.courier();
+  final fonts = _buildIsolateFonts(fontBundle);
+  final pdf = pw.Document(theme: fonts.theme);
+  final baseStyle = pw.TextStyle(fontSize: 11, fontFallback: fonts.fallback);
 
   final widgets = <pw.Widget>[];
   bool inCodeBlock = false;
@@ -170,7 +258,11 @@ Future<String> _mdToPdfIsolate(String sourcePath, String outPath) async {
             width: double.infinity,
             child: pw.Text(
               codeBuffer.toString().trimRight(),
-              style: pw.TextStyle(font: courier, fontSize: 9),
+              style: pw.TextStyle(
+                font: fonts.mono,
+                fontSize: 9,
+                fontFallback: fonts.fallback,
+              ),
             ),
           ),
         );
@@ -218,8 +310,9 @@ Future<String> _mdToPdfIsolate(String sourcePath, String outPath) async {
           headerStyle: pw.TextStyle(
             fontWeight: pw.FontWeight.bold,
             fontSize: 10,
+            fontFallback: fonts.fallback,
           ),
-          cellStyle: const pw.TextStyle(fontSize: 9),
+          cellStyle: pw.TextStyle(fontSize: 9, fontFallback: fonts.fallback),
           cellAlignment: pw.Alignment.centerLeft,
           headerDecoration: pw.BoxDecoration(
             color: PdfColor.fromHex('#EEEEEE'),
@@ -246,10 +339,11 @@ Future<String> _mdToPdfIsolate(String sourcePath, String outPath) async {
       widgets.add(pw.SizedBox(height: level <= 2 ? 12.0 : 8.0));
       widgets.add(pw.RichText(
         text: pw.TextSpan(
-          text: text,
+          text: fonts.hasUnicodeFont ? text : _sanitizeForFallbackPdf(text),
           style: pw.TextStyle(
             fontSize: sizes[level] ?? 12,
             fontWeight: pw.FontWeight.bold,
+            fontFallback: fonts.fallback,
           ),
         ),
       ));
@@ -275,8 +369,10 @@ Future<String> _mdToPdfIsolate(String sourcePath, String outPath) async {
                   fontSize: 11,
                   color: PdfColors.grey700,
                   fontStyle: pw.FontStyle.italic,
+                  fontFallback: fonts.fallback,
                 ),
-                courier,
+                fonts.mono,
+                fonts.hasUnicodeFont,
               ),
             ),
           ),
@@ -295,12 +391,15 @@ Future<String> _mdToPdfIsolate(String sourcePath, String outPath) async {
         child: pw.Row(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
-            pw.Text('•  ', style: const pw.TextStyle(fontSize: 11)),
+            pw.Text(
+              fonts.hasUnicodeFont ? '•  ' : '-  ',
+              style: baseStyle,
+            ),
             pw.Expanded(
               child: pw.RichText(
                 text: pw.TextSpan(
                   children: _parseInlineSpans(
-                      text, const pw.TextStyle(fontSize: 11), courier),
+                      text, baseStyle, fonts.mono, fonts.hasUnicodeFont),
                 ),
               ),
             ),
@@ -321,12 +420,12 @@ Future<String> _mdToPdfIsolate(String sourcePath, String outPath) async {
         child: pw.Row(
           crossAxisAlignment: pw.CrossAxisAlignment.start,
           children: [
-            pw.Text('$number. ', style: const pw.TextStyle(fontSize: 11)),
+            pw.Text('$number. ', style: baseStyle),
             pw.Expanded(
               child: pw.RichText(
                 text: pw.TextSpan(
                   children: _parseInlineSpans(
-                      text, const pw.TextStyle(fontSize: 11), courier),
+                      text, baseStyle, fonts.mono, fonts.hasUnicodeFont),
                 ),
               ),
             ),
@@ -339,8 +438,8 @@ Future<String> _mdToPdfIsolate(String sourcePath, String outPath) async {
 
     widgets.add(pw.RichText(
       text: pw.TextSpan(
-        children:
-            _parseInlineSpans(line, const pw.TextStyle(fontSize: 11), courier),
+        children: _parseInlineSpans(
+            line, baseStyle, fonts.mono, fonts.hasUnicodeFont),
       ),
     ));
     widgets.add(pw.SizedBox(height: 4));
@@ -354,7 +453,11 @@ Future<String> _mdToPdfIsolate(String sourcePath, String outPath) async {
         width: double.infinity,
         child: pw.Text(
           codeBuffer.toString().trimRight(),
-          style: pw.TextStyle(font: courier, fontSize: 9),
+          style: pw.TextStyle(
+            font: fonts.mono,
+            fontSize: 9,
+            fontFallback: fonts.fallback,
+          ),
         ),
       ),
     );
@@ -368,6 +471,17 @@ Future<String> _mdToPdfIsolate(String sourcePath, String outPath) async {
 
   File(outPath).writeAsBytesSync(await pdf.save(), flush: true);
   return outPath;
+}
+
+String _extractTextSyncfusionIsolate(String sourcePath) {
+  final bytes = File(sourcePath).readAsBytesSync();
+  final doc = syncfusion.PdfDocument(inputBytes: bytes);
+  try {
+    final extractor = syncfusion.PdfTextExtractor(doc);
+    return extractor.extractText().trim();
+  } finally {
+    doc.dispose();
+  }
 }
 
 String _extractTextFromContentStream(String stream) {
@@ -469,10 +583,11 @@ class DocumentConverter {
   static Future<String> txtToPdf({
     required String sourcePath,
     required String outputDir,
-  }) {
+  }) async {
     final baseName = p.basenameWithoutExtension(sourcePath);
     final outPath = p.join(outputDir, '$baseName.pdf');
-    return Isolate.run(() => _txtToPdfIsolate(sourcePath, outPath));
+    final fontBundle = await loadPdfFontBundle();
+    return Isolate.run(() => _txtToPdfIsolate(sourcePath, outPath, fontBundle));
   }
 
   static Future<String> docxToPdf({
@@ -503,49 +618,71 @@ class DocumentConverter {
     return outPath;
   }
 
+  static Future<String> pdfToTxt({
+    required String sourcePath,
+    required String outputDir,
+  }) async {
+    final text = await _extractTextFromPdf(sourcePath: sourcePath);
+    final baseName = p.basenameWithoutExtension(sourcePath);
+    final outPath = p.join(outputDir, '$baseName.txt');
+    await File(outPath).writeAsString(text);
+    return outPath;
+  }
+
   static Future<String> _extractTextFromPdf({
     required String sourcePath,
   }) async {
-    // 1. Try poppler pdftotext (highest fidelity, preserves layout & tables)
-    try {
-      final pdftotext = await ToolResolver.findExecutable('pdftotext');
-      if (pdftotext != null) {
-        final result =
-            await Process.run(pdftotext, ['-layout', sourcePath, '-']);
-        if (result.exitCode == 0 && result.stdout is String) {
-          final out = (result.stdout as String).trim();
-          if (out.isNotEmpty) {
-            return _cleanExtractedText(out);
+    // 1. Try poppler pdftotext on desktop
+    if (!Platform.isAndroid) {
+      try {
+        final pdftotext = await ToolResolver.findExecutable('pdftotext');
+        if (pdftotext != null) {
+          final result =
+              await Process.run(pdftotext, ['-layout', sourcePath, '-']);
+          if (result.exitCode == 0 && result.stdout is String) {
+            final out = (result.stdout as String).trim();
+            if (out.isNotEmpty) {
+              return _cleanExtractedText(out);
+            }
           }
         }
+      } catch (_) {}
+
+      // 2. Try Ghostscript txtwrite device on desktop
+      try {
+        final gs = await ToolResolver.findExecutable('gs') ??
+            await ToolResolver.findExecutable('gswin64c') ??
+            await ToolResolver.findExecutable('gswin32c');
+        if (gs != null) {
+          final result = await Process.run(gs, [
+            '-sDEVICE=txtwrite',
+            '-dBATCH',
+            '-dNOPAUSE',
+            '-dSAFER',
+            '-q',
+            '-sOutputFile=-',
+            sourcePath,
+          ]);
+          if (result.exitCode == 0 && result.stdout is String) {
+            final out = (result.stdout as String).trim();
+            if (out.isNotEmpty) {
+              return _cleanExtractedText(out);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 3. Try Syncfusion PdfTextExtractor in background isolate (works on Android & Desktop)
+    try {
+      final sfText =
+          await Isolate.run(() => _extractTextSyncfusionIsolate(sourcePath));
+      if (sfText.trim().isNotEmpty) {
+        return _cleanExtractedText(sfText);
       }
     } catch (_) {}
 
-    // 2. Try Ghostscript txtwrite device (gs / gswin64c / gswin32c)
-    try {
-      final gs = await ToolResolver.findExecutable('gs') ??
-          await ToolResolver.findExecutable('gswin64c') ??
-          await ToolResolver.findExecutable('gswin32c');
-      if (gs != null) {
-        final result = await Process.run(gs, [
-          '-sDEVICE=txtwrite',
-          '-dBATCH',
-          '-dNOPAUSE',
-          '-dSAFER',
-          '-q',
-          '-sOutputFile=-',
-          sourcePath,
-        ]);
-        if (result.exitCode == 0 && result.stdout is String) {
-          final out = (result.stdout as String).trim();
-          if (out.isNotEmpty) {
-            return _cleanExtractedText(out);
-          }
-        }
-      }
-    } catch (_) {}
-
-    // 3. Pure Dart stream decompression in disposable isolate
+    // 4. Pure Dart stream decompression fallback (CLI/TUI or basic PDFs)
     try {
       final pureText =
           await Isolate.run(() => _extractTextPureDartIsolate(sourcePath));
@@ -554,25 +691,28 @@ class DocumentConverter {
       }
     } catch (_) {}
 
-    // 4. Try Tesseract OCR if scanned PDF
-    try {
-      final tesseract = await ToolResolver.findExecutable('tesseract');
-      final gs = await ToolResolver.findExecutable('gs') ??
-          await ToolResolver.findExecutable('gswin64c') ??
-          await ToolResolver.findExecutable('gswin32c');
-      if (tesseract != null && gs != null) {
-        final ocrText = await _extractViaOcr(
-          sourcePath: sourcePath,
-          gs: gs,
-          tesseract: tesseract,
-        );
-        if (ocrText.trim().isNotEmpty) {
-          return _cleanExtractedText(ocrText);
+    // 5. Try Tesseract OCR on desktop if scanned PDF
+    if (!Platform.isAndroid) {
+      try {
+        final tesseract = await ToolResolver.findExecutable('tesseract');
+        final gs = await ToolResolver.findExecutable('gs') ??
+            await ToolResolver.findExecutable('gswin64c') ??
+            await ToolResolver.findExecutable('gswin32c');
+        if (tesseract != null && gs != null) {
+          final ocrText = await _extractViaOcr(
+            sourcePath: sourcePath,
+            gs: gs,
+            tesseract: tesseract,
+          );
+          if (ocrText.trim().isNotEmpty) {
+            return _cleanExtractedText(ocrText);
+          }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
 
-    return 'Could not extract text from this PDF.';
+    throw Exception(
+        'Could not extract selectable text from this PDF (it may be scanned or image-only).');
   }
 
   static String _cleanExtractedText(String raw) {
@@ -666,7 +806,6 @@ class DocumentConverter {
     required String sourcePath,
     required String outputDir,
   }) async {
-    // 1. Try LibreOffice on desktop platforms for high-fidelity markdown rendering
     if (!Platform.isAndroid && !Platform.isIOS) {
       try {
         final soffice = await ToolResolver.findExecutable('soffice');
@@ -690,27 +829,29 @@ class DocumentConverter {
       } catch (_) {}
     }
 
-    // 2. Pure Dart fallback in background isolate
     return mdToPdfDart(sourcePath: sourcePath, outputDir: outputDir);
   }
 
   static Future<String> mdToPdfDart({
     required String sourcePath,
     required String outputDir,
-  }) {
+  }) async {
     final baseName = p.basenameWithoutExtension(sourcePath);
     final outPath = p.join(outputDir, '$baseName.pdf');
-    return Isolate.run(() => _mdToPdfIsolate(sourcePath, outPath));
+    final fontBundle = await loadPdfFontBundle();
+    return Isolate.run(() => _mdToPdfIsolate(sourcePath, outPath, fontBundle));
   }
 
   /// Pure Dart HTML → PDF fallback (strips tags, renders as plain text PDF)
   static Future<String> htmlToPdfDart({
     required String sourcePath,
     required String outputDir,
-  }) {
+  }) async {
     final baseName = p.basenameWithoutExtension(sourcePath);
     final outPath = p.join(outputDir, '$baseName.pdf');
-    return Isolate.run(() => _htmlToPdfIsolate(sourcePath, outPath));
+    final fontBundle = await loadPdfFontBundle();
+    return Isolate.run(
+        () => _htmlToPdfIsolate(sourcePath, outPath, fontBundle));
   }
 
   static Future<String> rtfToPdf({
@@ -734,10 +875,12 @@ class DocumentConverter {
   static Future<String> jsonToPdf({
     required String sourcePath,
     required String outputDir,
-  }) {
+  }) async {
     final baseName = p.basenameWithoutExtension(sourcePath);
     final outPath = p.join(outputDir, '$baseName.pdf');
-    return Isolate.run(() => _jsonToPdfIsolate(sourcePath, outPath));
+    final fontBundle = await loadPdfFontBundle();
+    return Isolate.run(
+        () => _jsonToPdfIsolate(sourcePath, outPath, fontBundle));
   }
 
   static Future<String> xmlToPdf({
