@@ -1,70 +1,177 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:path/path.dart' as p;
 import 'tool_resolver.dart';
 
 enum EngineType { lightweight, powerful, manual }
+
 enum FfmpegBuildType { gpl, lgpl }
 
-/// Configures and manages conversion engine profiles (Lightweight, Powerful, Manual).
+/// Configures and manages conversion engine profiles (Lightweight, Powerful, Manual)
+/// and persistent application settings in a single lightweight config file.
 class EngineConfig {
   static bool get isAndroid => Platform.isAndroid;
   static bool get isDesktop =>
       Platform.isLinux || Platform.isWindows || Platform.isMacOS;
 
+  static Map<String, dynamic>? _configCache;
   static EngineType? _cachedEngine;
   static FfmpegBuildType? _cachedFfmpegBuild;
+  static bool? _cachedOnboarded;
+  static String? configDirOverride;
 
-  static Future<EngineType> getEngine() async {
-    if (_cachedEngine != null) return _cachedEngine!;
+  static void resetCacheForTesting() {
+    _configCache = null;
+    _cachedEngine = null;
+    _cachedFfmpegBuild = null;
+    _cachedOnboarded = null;
+  }
+
+  static String get _homeDir =>
+      Platform.environment['HOME'] ??
+      Platform.environment['USERPROFILE'] ??
+      '.';
+
+  static File _getConfigFile() => File(p.join(
+      configDirOverride ?? p.join(_homeDir, '.config', 'vaivart'),
+      'config.json'));
+
+  static Map<String, dynamic> _readConfigSync() {
+    if (_configCache != null) return _configCache!;
     final configFile = _getConfigFile();
+    Map<String, dynamic> data = {};
     if (configFile.existsSync()) {
       try {
-        final content = jsonDecode(configFile.readAsStringSync());
-        if (content is Map && content.containsKey('engine')) {
-          final val = content['engine'] as int;
-          if (val >= 0 && val < EngineType.values.length) {
-            _cachedEngine = EngineType.values[val];
-            return _cachedEngine!;
-          }
+        final decoded = jsonDecode(configFile.readAsStringSync());
+        if (decoded is Map) {
+          data = Map<String, dynamic>.from(decoded);
         }
       } catch (_) {}
+    }
+    _configCache = data;
+    return data;
+  }
+
+  static Future<void> _writeConfigKey(String key, dynamic value) async {
+    final data = Map<String, dynamic>.from(_readConfigSync());
+    data[key] = value;
+    _configCache = data;
+    try {
+      final configFile = _getConfigFile();
+      await configFile.parent.create(recursive: true);
+      await configFile.writeAsString(jsonEncode(data));
+    } catch (_) {}
+  }
+
+  static dynamic readConfigValueSync(String key) => _readConfigSync()[key];
+
+  static Future<void> writeConfigValue(String key, dynamic value) =>
+      _writeConfigKey(key, value);
+
+  /// Migrates legacy SharedPreferences flags from v1.2.0 if present.
+  static Map<String, dynamic>? _readLegacySharedPrefsSync() {
+    final candidates = <String>[];
+    if (Platform.isWindows) {
+      final appData = Platform.environment['APPDATA'];
+      if (appData != null && appData.isNotEmpty) {
+        candidates.add(p.join(appData, 'com.vaivart', 'Vaivart', 'shared_preferences.json'));
+        candidates.add(p.join(appData, 'VaivartA App', 'vaivart', 'shared_preferences.json'));
+        candidates.add(p.join(appData, 'com.example', 'vaivart', 'shared_preferences.json'));
+      }
+    } else if (Platform.isLinux) {
+      final dataHome = Platform.environment['XDG_DATA_HOME'] ??
+          p.join(_homeDir, '.local', 'share');
+      candidates.add(p.join(dataHome, 'com.vaivart.vaivart', 'shared_preferences.json'));
+      candidates.add(p.join(dataHome, 'vaivart', 'shared_preferences.json'));
+    }
+
+    for (final path in candidates) {
+      final file = File(path);
+      if (!file.existsSync()) continue;
+      try {
+        final decoded = jsonDecode(file.readAsStringSync());
+        if (decoded is Map) {
+          return Map<String, dynamic>.from(decoded);
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static bool isOnboardedSync() {
+    if (_cachedOnboarded != null) return _cachedOnboarded!;
+    final data = _readConfigSync();
+    final stored = data['onboarded'];
+    if (stored is bool) {
+      _cachedOnboarded = stored;
+      return stored;
+    }
+
+    final legacy = _readLegacySharedPrefsSync();
+    if (legacy != null) {
+      final legacyOnboarded = legacy['flutter.onboarded'];
+      if (legacyOnboarded == true) {
+        _cachedOnboarded = true;
+        // Persist migrated state asynchronously without blocking startup.
+        _writeConfigKey('onboarded', true);
+        if (!data.containsKey('engine') && legacy['flutter.engine'] is int) {
+          final idx = legacy['flutter.engine'] as int;
+          if (idx >= 0 && idx < EngineType.values.length) {
+            _cachedEngine = EngineType.values[idx];
+            _writeConfigKey('engine', idx);
+          }
+        }
+        return true;
+      }
+    }
+
+    _cachedOnboarded = false;
+    return false;
+  }
+
+  static Future<bool> isOnboarded() async => isOnboardedSync();
+
+  static Future<void> setOnboarded(bool value) async {
+    _cachedOnboarded = value;
+    await _writeConfigKey('onboarded', value);
+  }
+
+  static EngineType getEngineSync() {
+    if (_cachedEngine != null) return _cachedEngine!;
+    final data = _readConfigSync();
+    final val = data['engine'];
+    if (val is int && val >= 0 && val < EngineType.values.length) {
+      _cachedEngine = EngineType.values[val];
+      return _cachedEngine!;
+    }
+    final legacy = _readLegacySharedPrefsSync();
+    final legacyEngine = legacy?['flutter.engine'];
+    if (legacyEngine is int &&
+        legacyEngine >= 0 &&
+        legacyEngine < EngineType.values.length) {
+      _cachedEngine = EngineType.values[legacyEngine];
+      _writeConfigKey('engine', legacyEngine);
+      return _cachedEngine!;
     }
     _cachedEngine = EngineType.powerful;
     return _cachedEngine!;
   }
 
+  static Future<EngineType> getEngine() async => getEngineSync();
+
   static Future<void> setEngine(EngineType engine) async {
     _cachedEngine = engine;
-    try {
-      final configFile = _getConfigFile();
-      Map<String, dynamic> data = {};
-      if (configFile.existsSync()) {
-        try {
-          data = Map<String, dynamic>.from(jsonDecode(configFile.readAsStringSync()));
-        } catch (_) {}
-      }
-      data['engine'] = engine.index;
-      configFile.parent.createSync(recursive: true);
-      configFile.writeAsStringSync(jsonEncode(data));
-    } catch (_) {}
+    await _writeConfigKey('engine', engine.index);
   }
 
   // ── FFmpeg build type (GPL / LGPL) ─────────────────────────────
 
   static Future<FfmpegBuildType> getFfmpegBuildType() async {
     if (_cachedFfmpegBuild != null) return _cachedFfmpegBuild!;
-    final configFile = _getConfigFile();
-    if (configFile.existsSync()) {
-      try {
-        final content = jsonDecode(configFile.readAsStringSync());
-        if (content is Map && content.containsKey('ffmpegBuild')) {
-          final val = content['ffmpegBuild'] as int;
-          if (val >= 0 && val < FfmpegBuildType.values.length) {
-            _cachedFfmpegBuild = FfmpegBuildType.values[val];
-            return _cachedFfmpegBuild!;
-          }
-        }
-      } catch (_) {}
+    final val = _readConfigSync()['ffmpegBuild'];
+    if (val is int && val >= 0 && val < FfmpegBuildType.values.length) {
+      _cachedFfmpegBuild = FfmpegBuildType.values[val];
+      return _cachedFfmpegBuild!;
     }
     _cachedFfmpegBuild = FfmpegBuildType.gpl;
     return _cachedFfmpegBuild!;
@@ -72,23 +179,7 @@ class EngineConfig {
 
   static Future<void> setFfmpegBuildType(FfmpegBuildType buildType) async {
     _cachedFfmpegBuild = buildType;
-    try {
-      final configFile = _getConfigFile();
-      Map<String, dynamic> data = {};
-      if (configFile.existsSync()) {
-        try {
-          data = Map<String, dynamic>.from(jsonDecode(configFile.readAsStringSync()));
-        } catch (_) {}
-      }
-      data['ffmpegBuild'] = buildType.index;
-      configFile.parent.createSync(recursive: true);
-      configFile.writeAsStringSync(jsonEncode(data));
-    } catch (_) {}
-  }
-
-  static File _getConfigFile() {
-    final home = Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'] ?? '.';
-    return File('$home/.config/vaivart/config.json');
+    await _writeConfigKey('ffmpegBuild', buildType.index);
   }
 
   // ── Feature support matrix ──────────────────────────────────────
@@ -132,4 +223,3 @@ class EngineConfig {
     return path != null;
   }
 }
-

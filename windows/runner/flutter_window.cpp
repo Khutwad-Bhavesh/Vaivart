@@ -1,5 +1,7 @@
 #include "flutter_window.h"
 
+#include <malloc.h>
+
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -36,10 +38,17 @@ bool FlutterWindow::OnCreate() {
   // window is shown. It is a no-op if the first frame hasn't completed yet.
   flutter_controller_->ForceRedraw();
 
+  // Trim cold startup pages once initialization settles.
+  ::SetTimer(GetHandle(), kStartupTrimTimerId, 3000, nullptr);
+
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
+  if (GetHandle() != nullptr) {
+    ::KillTimer(GetHandle(), kStartupTrimTimerId);
+  }
+
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -47,10 +56,29 @@ void FlutterWindow::OnDestroy() {
   Win32Window::OnDestroy();
 }
 
+void FlutterWindow::TrimMemory() noexcept {
+  ::_heapmin();
+  ::SetProcessWorkingSetSize(::GetCurrentProcess(),
+                             static_cast<SIZE_T>(-1),
+                             static_cast<SIZE_T>(-1));
+}
+
 LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_TIMER && wparam == kStartupTrimTimerId) {
+    ::KillTimer(hwnd, kStartupTrimTimerId);
+    TrimMemory();
+    return 0;
+  }
+
+  if ((message == WM_SIZE && wparam == SIZE_MINIMIZED) ||
+      (message == WM_ACTIVATE &&
+       LOWORD(wparam) == static_cast<WORD>(WA_INACTIVE))) {
+    TrimMemory();
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -63,7 +91,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_ && flutter_controller_->engine()) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
   }
 

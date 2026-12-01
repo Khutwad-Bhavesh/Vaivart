@@ -1,7 +1,7 @@
 # Maintainer: Bhavesh Khutwad <https://github.com/Khutwad-Bhavesh/Vaivart>
 pkgname=vaivart-git
 _pkgname=vaivart
-pkgver=1.0.10
+pkgver=1.2.0
 pkgrel=1
 pkgdesc="Free, offline, open-source file converter optimized for low-end hardware"
 arch=('x86_64')
@@ -48,9 +48,10 @@ Type=Application
 Categories=Utility;FileTools;
 EOF
 
-  # Install icon
-  install -Dm644 assets/icons/icon_128.png "$pkgdir/usr/share/pixmaps/$_pkgname.png"
-
+  # Install icons in hicolor format
+  for res in 16 32 48 64 128 256 512; do
+    install -Dm644 "assets/icons/icon_${res}.png" "$pkgdir/usr/share/icons/hicolor/${res}x${res}/apps/$_pkgname.png"
+  done
   # Install license
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

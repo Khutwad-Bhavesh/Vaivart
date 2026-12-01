@@ -19,9 +19,11 @@ class ToolStatus {
 class ToolResolver {
   static final Map<String, String?> _cache = {};
 
-  /// Get the app's dedicated local binary storage directory (~/.local/share/vaivart/bin or LocalAppData/vaivart/bin)
+  /// Get the app's dedicated local binary storage directory (~/.local/share/vaivart/bin)
   static Future<Directory> getAppBinDir() async {
-    final home = Platform.environment['HOME'] ?? Platform.environment['USERPROFILE'] ?? '.';
+    final home = Platform.environment['HOME'] ??
+        Platform.environment['USERPROFILE'] ??
+        '.';
     final binDir = Directory(p.join(home, '.local', 'share', 'vaivart', 'bin'));
     if (!await binDir.exists()) {
       await binDir.create(recursive: true);
@@ -61,12 +63,16 @@ class ToolResolver {
       }
     }
 
-    // 3. Check system PATH via 'which' or 'where'
+    // 3. Check system PATH via 'where' or 'which'
     try {
       final checkCmd = isWin ? 'where' : 'which';
       final result = await Process.run(checkCmd, [name]);
       if (result.exitCode == 0) {
-        final resolved = result.stdout.toString().split('\n').first.trim();
+        final resolved = result.stdout
+            .toString()
+            .split(RegExp(r'\r?\n'))
+            .map((line) => line.trim())
+            .firstWhere((line) => line.isNotEmpty, orElse: () => '');
         if (resolved.isNotEmpty && await File(resolved).exists()) {
           _cache[name] = resolved;
           return resolved;
@@ -82,103 +88,117 @@ class ToolResolver {
   static List<String> _getDefaultCandidates(String name) {
     final isWin = Platform.isWindows;
     final isMac = Platform.isMacOS;
+    final winGetLinks = isWin && Platform.environment['LOCALAPPDATA'] != null
+        ? p.join(
+            Platform.environment['LOCALAPPDATA']!,
+            'Microsoft',
+            'WinGet',
+            'Links',
+            name.endsWith('.exe') ? name : '$name.exe',
+          )
+        : null;
+
+    final list = <String>[];
+    if (winGetLinks != null) {
+      list.add(winGetLinks);
+    }
 
     switch (name) {
       case 'soffice':
       case 'libreoffice':
         if (isWin) {
-          return [
+          list.addAll(const [
             r'C:\Program Files\LibreOffice\program\soffice.exe',
             r'C:\Program Files (x86)\LibreOffice\program\soffice.exe',
-          ];
+          ]);
         } else if (isMac) {
-          return [
+          list.addAll(const [
             '/Applications/LibreOffice.app/Contents/MacOS/soffice',
             '/opt/homebrew/bin/soffice',
-          ];
+          ]);
         } else {
-          return [
+          list.addAll(const [
             '/usr/bin/libreoffice',
             '/usr/bin/soffice',
             '/usr/lib/libreoffice/program/soffice',
             '/usr/local/bin/soffice',
-          ];
+          ]);
         }
+        return list;
       case 'ffmpeg':
         if (isWin) {
-          return [
+          list.addAll(const [
             r'C:\Program Files\ffmpeg\bin\ffmpeg.exe',
             r'C:\ffmpeg\bin\ffmpeg.exe',
-          ];
+          ]);
         } else if (isMac) {
-          return [
+          list.addAll(const [
             '/opt/homebrew/bin/ffmpeg',
             '/usr/local/bin/ffmpeg',
-          ];
+          ]);
         } else {
-          return [
+          list.addAll(const [
             '/usr/bin/ffmpeg',
             '/usr/local/bin/ffmpeg',
-          ];
+          ]);
         }
+        return list;
       case 'ebook-convert':
         if (isWin) {
-          return [
-            r'C:\Program Files\Calibre2\ebook-convert.exe',
-          ];
+          list.add(r'C:\Program Files\Calibre2\ebook-convert.exe');
         } else if (isMac) {
-          return [
+          list.addAll(const [
             '/Applications/calibre.app/Contents/MacOS/ebook-convert',
             '/opt/homebrew/bin/ebook-convert',
-          ];
+          ]);
         } else {
-          return [
+          list.addAll(const [
             '/usr/bin/ebook-convert',
             '/usr/local/bin/ebook-convert',
-          ];
+          ]);
         }
+        return list;
       default:
-        return [];
+        return list;
     }
   }
 
-  /// Check health status of all conversion tools
-  static Future<List<ToolStatus>> checkAllTools() async {
-    final tools = [
-      {'name': 'ffmpeg', 'category': 'Video & Audio'},
-      {'name': 'soffice', 'category': 'Documents & PDFs'},
-      {'name': 'ebook-convert', 'category': 'EPUB / E-books'},
-      {'name': 'heif-convert', 'category': 'HEIC Images'},
-      {'name': 'rsvg-convert', 'category': 'SVG Vector Images'},
+  /// Check health status of all conversion tools concurrently
+  static Future<List<ToolStatus>> checkAllTools() {
+    const tools = [
+      ('ffmpeg', 'Video & Audio'),
+      ('soffice', 'Documents & PDFs'),
+      ('ebook-convert', 'EPUB / E-books'),
+      ('heif-convert', 'HEIC Images'),
+      ('rsvg-convert', 'SVG Vector Images'),
     ];
 
-    final results = <ToolStatus>[];
-    for (final t in tools) {
-      final name = t['name']!;
-      final category = t['category']!;
+    return Future.wait(tools.map((entry) async {
+      final (name, category) = entry;
       final path = await findExecutable(name);
-      results.add(ToolStatus(
+      return ToolStatus(
         name: name == 'soffice' ? 'libreoffice' : name,
         isInstalled: path != null,
         path: path,
         category: category,
-      ));
-    }
-    return results;
+      );
+    }));
   }
 
-  /// Cross-platform folder/file launcher
+  /// Cross-platform folder/file launcher (detached so GUI never blocks)
   static Future<bool> openFolder(String path) async {
     try {
       if (Platform.isWindows) {
-        final res = await Process.run('explorer.exe', [path]);
-        return res.exitCode == 0;
+        await Process.start('explorer.exe', [path],
+            mode: ProcessStartMode.detached);
+        return true;
       } else if (Platform.isMacOS) {
-        final res = await Process.run('open', [path]);
-        return res.exitCode == 0;
+        await Process.start('open', [path], mode: ProcessStartMode.detached);
+        return true;
       } else {
-        final res = await Process.run('xdg-open', [path]);
-        return res.exitCode == 0;
+        await Process.start('xdg-open', [path],
+            mode: ProcessStartMode.detached);
+        return true;
       }
     } catch (_) {
       return false;
@@ -193,7 +213,8 @@ class ToolResolver {
 
 extension ToolStatusListExtension on List<ToolStatus> {
   bool get hasFfmpeg => any((t) => t.name == 'ffmpeg' && t.isInstalled);
-  bool get hasLibreOffice => any((t) => (t.name == 'libreoffice' || t.name == 'soffice') && t.isInstalled);
+  bool get hasLibreOffice => any(
+      (t) => (t.name == 'libreoffice' || t.name == 'soffice') && t.isInstalled);
   bool get hasAnyConverter => any((t) => t.isInstalled);
   List<ToolStatus> get installedTools => where((t) => t.isInstalled).toList();
 }

@@ -5,8 +5,8 @@
 import FlutterMacOS
 import Foundation
 
-import printing
+import desktop_drop
 
 func RegisterGeneratedPlugins(registry: FlutterPluginRegistry) {
-  PrintingPlugin.register(with: registry.registrar(forPlugin: "PrintingPlugin"))
+  DesktopDropPlugin.register(with: registry.registrar(forPlugin: "DesktopDropPlugin"))
 }

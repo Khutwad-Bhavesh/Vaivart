@@ -1,7 +1,6 @@
-import 'dart:io';
 import 'package:path/path.dart' as p;
-
 import '../engine/tool_resolver.dart';
+import 'ffmpeg_process_runner.dart';
 
 /// Handles audio conversions using FFmpeg for various standard and legacy audio codecs.
 class AudioConverter {
@@ -9,19 +8,27 @@ class AudioConverter {
     required String sourcePath,
     required String targetFormat,
     required String outputDir,
+    void Function(int pid)? onProcessPid,
   }) async {
     final baseName = p.basenameWithoutExtension(sourcePath);
-    final outPath = p.join(outputDir, '$baseName.${targetFormat.toLowerCase()}');
-    final args = _buildArgs(sourcePath: sourcePath, outPath: outPath, targetFormat: targetFormat.toUpperCase());
+    final outPath =
+        p.join(outputDir, '$baseName.${targetFormat.toLowerCase()}');
+    final args = _buildArgs(
+        sourcePath: sourcePath,
+        outPath: outPath,
+        targetFormat: targetFormat.toUpperCase());
 
     final ffmpegPath = await ToolResolver.findExecutable('ffmpeg');
     if (ffmpegPath == null) {
-      throw Exception('ffmpeg not found. Please install ffmpeg or check Settings.');
+      throw Exception(
+          'ffmpeg not found. Please install ffmpeg or check Settings.');
     }
-    final result = await Process.run(ffmpegPath, args);
-    if (result.exitCode != 0) {
-      throw Exception('ffmpeg audio error: ${result.stderr}');
-    }
+    await FfmpegProcessRunner.run(
+      ffmpegPath: ffmpegPath,
+      args: args,
+      errorPrefix: 'ffmpeg audio error',
+      onPid: onProcessPid,
+    );
 
     return outPath;
   }
@@ -52,7 +59,16 @@ class AudioConverter {
       case 'OPUS':
         return [...base, '-codec:a', 'libopus', '-b:a', '128k', outPath];
       case 'AMR':
-        return [...base, '-codec:a', 'libopencore_amrnb', '-ar', '8000', '-ac', '1', outPath];
+        return [
+          ...base,
+          '-codec:a',
+          'libopencore_amrnb',
+          '-ar',
+          '8000',
+          '-ac',
+          '1',
+          outPath
+        ];
       case 'AC3':
         return [...base, '-codec:a', 'ac3', '-b:a', '192k', outPath];
       case 'AU':

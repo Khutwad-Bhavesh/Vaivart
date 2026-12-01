@@ -23,6 +23,11 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  static constexpr UINT_PTR kStartupTrimTimerId = 1;
+
+  // Releases idle CRT heap blocks and cold pages from the working set.
+  void TrimMemory() noexcept;
+
   // The project to run.
   flutter::DartProject project_;
 
