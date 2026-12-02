@@ -3,6 +3,7 @@ import 'dart:isolate';
 import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
 import '../engine/tool_resolver.dart';
+import '../services/android_bridge.dart';
 import '../services/memory_optimizer.dart';
 import 'ffmpeg_kit_helper.dart';
 import 'ffmpeg_process_runner.dart';
@@ -63,8 +64,13 @@ class VideoConverter {
     void Function(int pid)? onProcessPid,
   }) async {
     if (Platform.isAndroid) {
-      final cmd = args.join(' ');
-      final session = await FFmpegKit.execute(cmd);
+      final session = await FFmpegKit.executeWithArguments(args);
+      if (FfmpegProcessRunner.isDebugMode) {
+        final sid = await session.getSessionId();
+        if (sid is int && sid > 0) {
+          onProcessPid?.call(sid);
+        }
+      }
       final rc = await session.getReturnCode();
       if (!ReturnCode.isSuccess(rc)) {
         final logs = await session.getLogsAsString();
@@ -287,6 +293,9 @@ class VideoConverter {
       ];
 
       await _runFfmpeg(args, 'ffmpeg merge error', onProcessPid: onProcessPid);
+      if (Platform.isAndroid) {
+        await AndroidBridge.exportToDownloads(outPath);
+      }
       return outPath;
     } finally {
       _deleteTempDir(tempDir);

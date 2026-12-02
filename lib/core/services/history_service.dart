@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as p;
+import '../engine/engine_config.dart';
 
 /// Represents a completed conversion log entry.
 class HistoryEntry {
@@ -105,11 +106,8 @@ class HistoryService {
   }
 
   static File _getHistoryFile() {
-    final home = Platform.environment['HOME'] ??
-        Platform.environment['USERPROFILE'] ??
-        '.';
     return File(p.join(
-        historyDirOverride ?? p.join(home, '.config', 'vaivart'),
+        historyDirOverride ?? EngineConfig.getConfigDirPath(),
         'history.json'));
   }
 }

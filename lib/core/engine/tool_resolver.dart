@@ -1,5 +1,7 @@
 import 'dart:io';
 import 'package:path/path.dart' as p;
+import '../services/android_bridge.dart';
+import 'engine_config.dart';
 
 /// Status report model for external binary tools (FFmpeg, LibreOffice, ImageMagick, etc.).
 class ToolStatus {
@@ -21,10 +23,8 @@ class ToolResolver {
 
   /// Get the app's dedicated local binary storage directory (~/.local/share/vaivart/bin)
   static Future<Directory> getAppBinDir() async {
-    final home = Platform.environment['HOME'] ??
-        Platform.environment['USERPROFILE'] ??
-        '.';
-    final binDir = Directory(p.join(home, '.local', 'share', 'vaivart', 'bin'));
+    final binDir = Directory(
+        p.join(EngineConfig.homeDir, '.local', 'share', 'vaivart', 'bin'));
     if (!await binDir.exists()) {
       await binDir.create(recursive: true);
     }
@@ -164,7 +164,30 @@ class ToolResolver {
   }
 
   /// Check health status of all conversion tools concurrently
-  static Future<List<ToolStatus>> checkAllTools() {
+  static Future<List<ToolStatus>> checkAllTools() async {
+    if (Platform.isAndroid) {
+      return const [
+        ToolStatus(
+          name: 'ffmpeg',
+          isInstalled: true,
+          path: 'Bundled (FFmpegKit)',
+          category: 'Video & Audio',
+        ),
+        ToolStatus(
+          name: 'pdfrenderer',
+          isInstalled: true,
+          path: 'Native Android SDK',
+          category: 'PDF to Image',
+        ),
+        ToolStatus(
+          name: 'imagedecoder',
+          isInstalled: true,
+          path: 'Native Android SDK',
+          category: 'HEIC Images',
+        ),
+      ];
+    }
+
     const tools = [
       ('ffmpeg', 'Video & Audio'),
       ('soffice', 'Documents & PDFs'),
@@ -185,10 +208,12 @@ class ToolResolver {
     }));
   }
 
-  /// Cross-platform folder/file launcher (detached so GUI never blocks)
+  /// Cross-platform folder/file launcher (detached on desktop, native Intent on Android)
   static Future<bool> openFolder(String path) async {
     try {
-      if (Platform.isWindows) {
+      if (Platform.isAndroid) {
+        return await AndroidBridge.openPath(path);
+      } else if (Platform.isWindows) {
         await Process.start('explorer.exe', [path],
             mode: ProcessStartMode.detached);
         return true;

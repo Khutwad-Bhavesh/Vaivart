@@ -36,7 +36,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     setState(() {
       _detectedTools = tools;
       _isScanning = false;
-      if (tools.hasAnyConverter) {
+      if (_isAndroid || tools.hasAnyConverter) {
         _selected = 1; // Powerful / Recommended
       } else {
         _selected = 0; // Default to Lightweight if no system tools found
@@ -324,7 +324,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                               style: AppTypography.caption
                                   .copyWith(color: const Color(0xFFE24B4A))),
                           const SizedBox(height: 12),
-                          Row(
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
                             children: [
                               ElevatedButton(
                                 onPressed: () => _startToolDownload('ffmpeg'),
@@ -335,7 +337,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                                 ),
                                 child: const Text('Retry Download'),
                               ),
-                              const SizedBox(width: 8),
                               OutlinedButton(
                                 onPressed: () => _finishOnboarding(
                                     0), // Fallback to Lightweight

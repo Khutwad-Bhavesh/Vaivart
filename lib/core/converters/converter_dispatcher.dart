@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:vaivart/core/engine/engine_config.dart';
 import 'package:vaivart/core/engine/tool_resolver.dart';
+import 'package:vaivart/core/services/android_bridge.dart';
 import 'package:vaivart/core/services/history_service.dart';
 import 'package:vaivart/core/services/memory_optimizer.dart';
 import 'package:vaivart/core/services/output_service.dart';
@@ -400,6 +401,10 @@ class ConverterDispatcher {
         );
       } else {
         throw Exception('Unsupported conversion: $ext → $target');
+      }
+
+      if (Platform.isAndroid) {
+        await AndroidBridge.exportToDownloads(outPath);
       }
 
       await HistoryService.addEntry(HistoryEntry(
