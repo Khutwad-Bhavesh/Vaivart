@@ -4,6 +4,7 @@ import 'package:archive/archive.dart';
 import 'package:path/path.dart' as p;
 import '../engine/tool_resolver.dart';
 import '../services/memory_optimizer.dart';
+import 'ffmpeg_kit_helper.dart';
 import 'ffmpeg_process_runner.dart';
 
 String? _extractRecordlyVideoIsolate(String sourcePath, String tempDirPath) {
@@ -61,6 +62,17 @@ class VideoConverter {
     String errorPrefix, {
     void Function(int pid)? onProcessPid,
   }) async {
+    if (Platform.isAndroid) {
+      final cmd = args.join(' ');
+      final session = await FFmpegKit.execute(cmd);
+      final rc = await session.getReturnCode();
+      if (!ReturnCode.isSuccess(rc)) {
+        final logs = await session.getLogsAsString();
+        throw Exception('$errorPrefix: $logs');
+      }
+      return;
+    }
+
     final ffmpegPath = await ToolResolver.findExecutable('ffmpeg');
     if (ffmpegPath == null) {
       throw Exception(
