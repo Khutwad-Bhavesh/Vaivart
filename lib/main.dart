@@ -16,6 +16,9 @@ import 'core/services/memory_optimizer.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isAndroid) {
+    await AndroidBridge.initPaths();
+  }
   FfmpegProcessRunner.debugLogger = debugPrint;
 
   if (Platform.isAndroid || Platform.isIOS) {

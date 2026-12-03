@@ -322,6 +322,9 @@ class VideoConverter {
       ];
 
       await _runFfmpeg(args, 'ffmpeg merge error', onProcessPid: onProcessPid);
+      if (Platform.isAndroid) {
+        await AndroidBridge.exportToDownloads(outPath);
+      }
       return outPath;
     } finally {
       _deleteTempDir(tempDir);

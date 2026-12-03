@@ -28,9 +28,23 @@ class OutputService {
 
     if (_cachedOutputDir != null) return _cachedOutputDir!;
     final configured = EngineConfig.readConfigValueSync(_key);
-    if (configured is String && configured.isNotEmpty) {
+    if (configured is String &&
+        configured.isNotEmpty &&
+        !(Platform.isAndroid && configured == '/')) {
       _cachedOutputDir = configured;
       return configured;
+    }
+
+    if (Platform.isAndroid) {
+      final androidDir = AndroidBridge.downloadsDir ??
+          Platform.environment['VAIVART_OUTPUT_DIR'] ??
+          p.join(EngineConfig.homeDir, 'Downloads');
+      try {
+        final dir = Directory(androidDir);
+        if (!dir.existsSync()) dir.createSync(recursive: true);
+      } catch (_) {}
+      _cachedOutputDir = androidDir;
+      return androidDir;
     }
 
     final home = Platform.environment['USERPROFILE'] ??

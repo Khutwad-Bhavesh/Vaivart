@@ -464,6 +464,10 @@ class ImageConverter {
     required String outputDir,
     String? resolution,
   }) async {
+    if (Platform.isAndroid) {
+      throw Exception(
+          'SVG conversion is only supported on desktop (requires librsvg).');
+    }
     final baseName = p.basenameWithoutExtension(sourcePath);
     final tf = targetFormat.toUpperCase();
     final outPath = p.join(outputDir, '$baseName.${tf.toLowerCase()}');
