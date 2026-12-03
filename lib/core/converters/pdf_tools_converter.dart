@@ -16,6 +16,16 @@ void _appendTemplatePage(PdfDocument target, dynamic sourcePage) {
   );
 }
 
+int _getPageCountIsolate(String sourcePath) {
+  final bytes = File(sourcePath).readAsBytesSync();
+  final doc = PdfDocument(inputBytes: bytes);
+  try {
+    return doc.pages.count as int;
+  } finally {
+    doc.dispose();
+  }
+}
+
 Future<String> _mergeIsolate(List<String> sourcePaths, String outPath) async {
   final mergedDoc = PdfDocument();
   try {
@@ -138,8 +148,15 @@ Future<List<String>> _splitOddEvenIsolate(
   }
 }
 
-/// Handles PDF manipulations such as document merging, page splitting, and page extraction.
+/// Handles PDF manipulations such as document merging, page splitting, and page counting.
 class PdfToolsConverter {
+  static Future<int> getPageCount(String sourcePath) async {
+    if (Platform.isAndroid) {
+      return AndroidBridge.getPdfPageCount(sourcePath);
+    }
+    return Isolate.run(() => _getPageCountIsolate(sourcePath));
+  }
+
   static Future<String> merge({
     required List<String> sourcePaths,
     required String outputDir,
@@ -148,11 +165,7 @@ class PdfToolsConverter {
         outputDir, 'merged_${DateTime.now().millisecondsSinceEpoch}.pdf');
     final pathsCopy = List<String>.of(sourcePaths);
     try {
-      final result = await Isolate.run(() => _mergeIsolate(pathsCopy, outPath));
-      if (Platform.isAndroid) {
-        await AndroidBridge.exportToDownloads(result);
-      }
-      return result;
+      return await Isolate.run(() => _mergeIsolate(pathsCopy, outPath));
     } finally {
       MemoryOptimizer.trim(force: true);
     }
@@ -164,14 +177,8 @@ class PdfToolsConverter {
     required String rangeStr,
   }) async {
     try {
-      final results = await Isolate.run(
+      return await Isolate.run(
           () => _splitByRangeIsolate(sourcePath, outputDir, rangeStr));
-      if (Platform.isAndroid) {
-        for (final path in results) {
-          await AndroidBridge.exportToDownloads(path);
-        }
-      }
-      return results;
     } finally {
       MemoryOptimizer.trim(force: true);
     }
@@ -183,14 +190,8 @@ class PdfToolsConverter {
     required int n,
   }) async {
     try {
-      final results = await Isolate.run(
+      return await Isolate.run(
           () => _splitEveryNIsolate(sourcePath, outputDir, n));
-      if (Platform.isAndroid) {
-        for (final path in results) {
-          await AndroidBridge.exportToDownloads(path);
-        }
-      }
-      return results;
     } finally {
       MemoryOptimizer.trim(force: true);
     }
@@ -201,14 +202,8 @@ class PdfToolsConverter {
     required String outputDir,
   }) async {
     try {
-      final results = await Isolate.run(
+      return await Isolate.run(
           () => _splitOddEvenIsolate(sourcePath, outputDir));
-      if (Platform.isAndroid) {
-        for (final path in results) {
-          await AndroidBridge.exportToDownloads(path);
-        }
-      }
-      return results;
     } finally {
       MemoryOptimizer.trim(force: true);
     }

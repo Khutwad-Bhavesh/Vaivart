@@ -121,7 +121,6 @@ class EngineConfig {
       final legacyOnboarded = legacy['flutter.onboarded'];
       if (legacyOnboarded == true) {
         _cachedOnboarded = true;
-        // Persist migrated state asynchronously without blocking startup.
         _writeConfigKey('onboarded', true);
         if (!data.containsKey('engine') && legacy['flutter.engine'] is int) {
           final idx = legacy['flutter.engine'] as int;
@@ -146,6 +145,7 @@ class EngineConfig {
   }
 
   static EngineType getEngineSync() {
+    if (isAndroid) return EngineType.powerful;
     if (_cachedEngine != null) return _cachedEngine!;
     final data = _readConfigSync();
     final val = data['engine'];
@@ -173,7 +173,7 @@ class EngineConfig {
     await _writeConfigKey('engine', engine.index);
   }
 
-  // ── FFmpeg build type (GPL / LGPL) ─────────────────────────────
+  // ── FFmpeg build type (GPL / LGPL, Desktop only) ───────────────
 
   static Future<FfmpegBuildType> getFfmpegBuildType() async {
     if (_cachedFfmpegBuild != null) return _cachedFfmpegBuild!;
@@ -191,23 +191,46 @@ class EngineConfig {
     await _writeConfigKey('ffmpegBuild', buildType.index);
   }
 
+  // ── Android Preferences (DPI, ZIP bundle, Hardware accel) ──────
+
+  static int getPdfRenderDpiSync() {
+    final val = _readConfigSync()['pdfRenderDpi'];
+    if (val is int && (val == 150 || val == 200 || val == 300)) return val;
+    return 200;
+  }
+
+  static Future<void> setPdfRenderDpi(int dpi) =>
+      _writeConfigKey('pdfRenderDpi', dpi);
+
+  static bool getPdfBundleZipSync() {
+    final val = _readConfigSync()['pdfBundleZip'];
+    return val is bool ? val : false;
+  }
+
+  static Future<void> setPdfBundleZip(bool value) =>
+      _writeConfigKey('pdfBundleZip', value);
+
+  static bool getHardwareAccelSync() {
+    final val = _readConfigSync()['hardwareAccel'];
+    return val is bool ? val : true;
+  }
+
+  static Future<void> setHardwareAccel(bool value) =>
+      _writeConfigKey('hardwareAccel', value);
+
   // ── Feature support matrix ──────────────────────────────────────
 
-  // Images, CSV/XLSX, TXT/MD/HTML → PDF: pure Dart, always works
   static bool supportsImages(EngineType e) => true;
   static bool supportsData(EngineType e) => true;
   static bool supportsPdf(EngineType e) => true;
 
-  // Video: desktop needs ffmpeg; Android uses ffmpeg_kit (powerful only)
   static bool supportsVideo(EngineType e) {
-    if (isAndroid) return e == EngineType.powerful;
+    if (isAndroid) return true;
     return e == EngineType.powerful || e == EngineType.manual;
   }
 
-  // Audio: same as video
   static bool supportsAudio(EngineType e) => supportsVideo(e);
 
-  // DOCX/PPTX/EPUB → PDF: desktop only
   static bool supportsDesktopDocs(EngineType e) {
     if (isAndroid) return false;
     return e == EngineType.powerful || e == EngineType.manual;
@@ -215,7 +238,7 @@ class EngineConfig {
 
   // ── Dynamic tool availability checks ───────────────────────────
   static Future<bool> hasFfmpeg() async {
-    if (isAndroid) return true;
+    if (isAndroid) return false;
     final path = await ToolResolver.findExecutable('ffmpeg');
     return path != null;
   }

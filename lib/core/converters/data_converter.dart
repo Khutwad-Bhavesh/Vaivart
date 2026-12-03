@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 import 'package:excel/excel.dart';
 import 'package:path/path.dart' as p;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'pdf_font_loader.dart';
 
 Future<R> compute<Q, R>(FutureOr<R> Function(Q message) callback, Q message) {
   return Isolate.run(() => callback(message));
@@ -178,11 +180,29 @@ Map<String, dynamic> _xlsxToJsonIsolate(Map<String, dynamic> args) {
 Future<Map<String, dynamic>> _csvToPdfIsolate(Map<String, dynamic> args) async {
   final sourcePath = args['sourcePath'] as String;
   final outPath = args['outPath'] as String;
+  final fontBundle = args['fontBundle'] as PdfFontBundle?;
 
   final rows = _readCsvRows(sourcePath);
   if (rows.isEmpty) throw Exception('CSV file is empty');
 
-  final pdf = pw.Document();
+  pw.ThemeData? theme;
+  final fallback = <pw.Font>[];
+  if (fontBundle != null && fontBundle.regular != null) {
+    final regular = pw.Font.ttf(ByteData.sublistView(fontBundle.regular!));
+    final bold = fontBundle.bold != null
+        ? pw.Font.ttf(ByteData.sublistView(fontBundle.bold!))
+        : regular;
+    if (fontBundle.devanagari != null) {
+      fallback.add(pw.Font.ttf(ByteData.sublistView(fontBundle.devanagari!)));
+    }
+    theme = pw.ThemeData.withFont(
+      base: regular,
+      bold: bold,
+      fontFallback: fallback,
+    );
+  }
+
+  final pdf = pw.Document(theme: theme);
   for (var i = 0; i < rows.length; i += 30) {
     final chunk = rows.sublist(i, i + 30 > rows.length ? rows.length : i + 30);
     pdf.addPage(pw.Page(
@@ -192,8 +212,12 @@ Future<Map<String, dynamic>> _csvToPdfIsolate(Map<String, dynamic> args) async {
       build: (_) => pw.TableHelper.fromTextArray(
         data: chunk,
         headerCount: i == 0 ? 1 : 0,
-        cellStyle: const pw.TextStyle(fontSize: 8),
-        headerStyle: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+        cellStyle: pw.TextStyle(fontSize: 8, fontFallback: fallback),
+        headerStyle: pw.TextStyle(
+          fontSize: 9,
+          fontWeight: pw.FontWeight.bold,
+          fontFallback: fallback,
+        ),
       ),
     ));
   }
@@ -294,8 +318,12 @@ class DataConverter {
   }) async {
     final baseName = p.basenameWithoutExtension(sourcePath);
     final outPath = p.join(outputDir, '$baseName.pdf');
-    await compute(
-        _csvToPdfIsolate, {'sourcePath': sourcePath, 'outPath': outPath});
+    final fontBundle = await loadPdfFontBundle();
+    await compute(_csvToPdfIsolate, {
+      'sourcePath': sourcePath,
+      'outPath': outPath,
+      'fontBundle': fontBundle,
+    });
     return outPath;
   }
 }

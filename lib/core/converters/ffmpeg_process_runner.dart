@@ -14,21 +14,11 @@ class FfmpegProcessRunner {
 
   static final Map<int, Process> _activeProcesses = {};
 
-  /// Optional override so CLI/TUI (`--debug` / `VAIVART_DEBUG=1`) can enable
-  /// PID tracking even when Dart assertions are disabled.
-  static bool debugOverride = false;
-
-  static final bool _envDebug = () {
-    final val = Platform.environment['VAIVART_DEBUG']?.toLowerCase();
-    return val == '1' || val == 'true';
-  }();
-
   /// Optional logger hook (wired to `debugPrint` by the Flutter GUI).
   static void Function(String message)? debugLogger;
 
-  /// Evaluates to `true` in debug builds (`assert` enabled), `--debug`, or `VAIVART_DEBUG=1`.
+  /// Evaluates to `true` in debug builds and `false` in release/AOT builds.
   static bool get isDebugMode {
-    if (debugOverride || _envDebug) return true;
     var debug = false;
     assert(() {
       debug = true;

@@ -224,9 +224,5 @@ void main() {
       expect(caught.toString(), contains('exitCode: 2'));
     }
     expect(FfmpegProcessRunner.activePids, isEmpty);
-
-    FfmpegProcessRunner.debugOverride = true;
-    expect(FfmpegProcessRunner.isDebugMode, isTrue);
-    FfmpegProcessRunner.debugOverride = false;
   });
 }

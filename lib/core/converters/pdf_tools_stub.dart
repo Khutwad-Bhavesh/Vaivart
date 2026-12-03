@@ -19,6 +19,30 @@ class PdfDocument {
   void dispose() {}
 }
 
+class PdfTextExtractor {
+  final PdfDocument document;
+  PdfTextExtractor(this.document);
+  String extractText({int? startPageIndex, int? endPageIndex, bool? layoutText}) => '';
+  List<TextLine> extractTextLines({int? startPageIndex, int? endPageIndex}) => const [];
+}
+
+class TextLine {
+  String get text => '';
+  _StubBounds get bounds => const _StubBounds();
+  List<TextWord> get wordCollection => const [];
+}
+
+class TextWord {
+  String get text => '';
+  _StubBounds get bounds => const _StubBounds();
+}
+
+class _StubBounds {
+  const _StubBounds();
+  double get top => 0;
+  double get left => 0;
+}
+
 class _StubPages {
   int count = 0;
   dynamic operator [](int index) => _StubPage();

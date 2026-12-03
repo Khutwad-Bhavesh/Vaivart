@@ -1,0 +1,82 @@
+name: Vaivart CI
+
+on:
+  push:
+    branches: ['main', 'android-native']
+  pull_request:
+    branches: ['main', 'android-native']
+
+jobs:
+  flutter-checks:
+    name: Analyze, Unit/Widget Tests & Pure-Dart CLI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Fetch dependencies
+        run: flutter pub get
+
+      - name: Run Flutter analyzer
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run Flutter tests
+        run: flutter test
+
+      - name: Verify pure-Dart CLI/TUI compatibility
+        run: dart run bin/vaivart_tui.dart help
+
+  android-checks:
+    name: Android Unit Tests & Debug Flavor Builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Setup Android SDK, NDK & CMake
+        run: |
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Install required Android SDK components
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-35" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.22.1"
+
+      - name: Fetch dependencies
+        run: flutter pub get
+
+      - name: Build github debug APK
+        run: flutter build apk --debug --flavor github
+
+      - name: Build play debug APK
+        run: flutter build apk --debug --flavor play
+
+      - name: Run Android Kotlin unit tests
+        run: ./android/gradlew -p android :app:testGithubDebugUnitTest :app:testPlayDebugUnitTest
+
+      - name: Verify 16 KB ELF alignment on native JNI libraries
+        run: |
+          mkdir -p /tmp/vaivart_so_check
+          unzip -o build/app/outputs/flutter-apk/app-github-debug.apk 'lib/*/libvaivart_audio.so' -d /tmp/vaivart_so_check
+          for so in /tmp/vaivart_so_check/lib/*/libvaivart_audio.so; do
+            echo "Checking $so"
+            readelf -lW "$so" | grep LOAD
+            if ! readelf -lW "$so" | grep LOAD | grep -q "0x4000"; then
+              echo "ERROR: $so is missing 16 KB (0x4000) alignment!"
+              exit 1
+            fi
+          done

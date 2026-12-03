@@ -1,30 +1,37 @@
 import 'dart:io';
 import 'dart:isolate';
-import 'package:archive/archive.dart';
+import 'package:archive/archive_io.dart';
 import 'package:path/path.dart' as p;
 import '../engine/tool_resolver.dart';
 import '../services/android_bridge.dart';
 import '../services/memory_optimizer.dart';
-import 'ffmpeg_kit_helper.dart';
 import 'ffmpeg_process_runner.dart';
 
 String? _extractRecordlyVideoIsolate(String sourcePath, String tempDirPath) {
-  final bytes = File(sourcePath).readAsBytesSync();
-  final archive = ZipDecoder().decodeBytes(bytes);
-  for (final archiveFile in archive) {
-    if (!archiveFile.isFile) continue;
-    final name = archiveFile.name.toLowerCase();
-    if (name.endsWith('.webm') ||
-        name.endsWith('.mp4') ||
-        name.endsWith('.mkv') ||
-        name.endsWith('.h264') ||
-        name.endsWith('.mov') ||
-        name.endsWith('.avi')) {
-      final extractedPath = p.join(tempDirPath, p.basename(archiveFile.name));
-      File(extractedPath)
-          .writeAsBytesSync(archiveFile.content as List<int>, flush: true);
-      return extractedPath;
+  final input = InputFileStream(sourcePath);
+  try {
+    final archive = ZipDecoder().decodeBuffer(input);
+    for (final archiveFile in archive) {
+      if (!archiveFile.isFile) continue;
+      final name = archiveFile.name.toLowerCase();
+      if (name.endsWith('.webm') ||
+          name.endsWith('.mp4') ||
+          name.endsWith('.mkv') ||
+          name.endsWith('.h264') ||
+          name.endsWith('.mov') ||
+          name.endsWith('.avi')) {
+        final extractedPath = p.join(tempDirPath, p.basename(archiveFile.name));
+        final outStream = OutputFileStream(extractedPath);
+        try {
+          archiveFile.writeContent(outStream);
+        } finally {
+          outStream.closeSync();
+        }
+        return extractedPath;
+      }
     }
+  } finally {
+    input.closeSync();
   }
   return null;
 }
@@ -36,6 +43,7 @@ class VideoConverter {
     required String targetFormat,
     required String outputDir,
     String? resolution,
+    String? jobId,
     void Function(int pid)? onProcessPid,
   }) async {
     final unpacked = await _unpackRecordlyWithCleanup(sourcePath);
@@ -44,6 +52,17 @@ class VideoConverter {
       final baseName = p.basenameWithoutExtension(sourcePath);
       final outPath =
           p.join(outputDir, '$baseName.${targetFormat.toLowerCase()}');
+
+      if (Platform.isAndroid) {
+        return await AndroidBridge.convertMedia(
+          jobId: jobId ?? 'video_${DateTime.now().microsecondsSinceEpoch}',
+          sourcePath: actualSourcePath,
+          outPath: outPath,
+          targetFormat: targetFormat.toUpperCase(),
+          resolution: resolution,
+        );
+      }
+
       final args = _buildArgs(
         sourcePath: actualSourcePath,
         outPath: outPath,
@@ -63,22 +82,6 @@ class VideoConverter {
     String errorPrefix, {
     void Function(int pid)? onProcessPid,
   }) async {
-    if (Platform.isAndroid) {
-      final session = await FFmpegKit.executeWithArguments(args);
-      if (FfmpegProcessRunner.isDebugMode) {
-        final sid = await session.getSessionId();
-        if (sid is int && sid > 0) {
-          onProcessPid?.call(sid);
-        }
-      }
-      final rc = await session.getReturnCode();
-      if (!ReturnCode.isSuccess(rc)) {
-        final logs = await session.getLogsAsString();
-        throw Exception('$errorPrefix: $logs');
-      }
-      return;
-    }
-
     final ffmpegPath = await ToolResolver.findExecutable('ffmpeg');
     if (ffmpegPath == null) {
       throw Exception(
@@ -240,6 +243,7 @@ class VideoConverter {
     required String sourcePath,
     required String targetFormat,
     required String outputDir,
+    String? jobId,
     void Function(int pid)? onProcessPid,
   }) async {
     final unpacked = await _unpackRecordlyWithCleanup(sourcePath);
@@ -247,6 +251,16 @@ class VideoConverter {
       final baseName = p.basenameWithoutExtension(sourcePath);
       final outPath =
           p.join(outputDir, '$baseName.${targetFormat.toLowerCase()}');
+
+      if (Platform.isAndroid) {
+        return await AndroidBridge.convertMedia(
+          jobId: jobId ?? 'extract_${DateTime.now().microsecondsSinceEpoch}',
+          sourcePath: unpacked.$1,
+          outPath: outPath,
+          targetFormat: targetFormat.toUpperCase(),
+        );
+      }
+
       final args = ['-i', unpacked.$1, '-y', '-vn', outPath];
 
       await _runFfmpeg(args, 'ffmpeg extract audio error',
@@ -260,10 +274,25 @@ class VideoConverter {
   static Future<String> mergeVideos({
     required List<String> sourcePaths,
     required String outputDir,
+    String? jobId,
     void Function(int pid)? onProcessPid,
   }) async {
     if (sourcePaths.length < 2) {
       throw Exception('Need at least 2 videos to merge');
+    }
+
+    if (Platform.isAndroid) {
+      final outPath = p.join(
+          outputDir, 'merged_video_${DateTime.now().millisecondsSinceEpoch}.mp4');
+      try {
+        return await AndroidBridge.mergeVideos(
+          jobId: jobId ?? 'video_merge',
+          sourcePaths: sourcePaths,
+          outPath: outPath,
+        );
+      } finally {
+        MemoryOptimizer.trim(force: true);
+      }
     }
 
     final tempDir = Directory.systemTemp.createTempSync('vaivart_video_merge');
@@ -293,9 +322,6 @@ class VideoConverter {
       ];
 
       await _runFfmpeg(args, 'ffmpeg merge error', onProcessPid: onProcessPid);
-      if (Platform.isAndroid) {
-        await AndroidBridge.exportToDownloads(outPath);
-      }
       return outPath;
     } finally {
       _deleteTempDir(tempDir);

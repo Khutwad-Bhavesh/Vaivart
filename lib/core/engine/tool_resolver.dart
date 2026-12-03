@@ -3,7 +3,7 @@ import 'package:path/path.dart' as p;
 import '../services/android_bridge.dart';
 import 'engine_config.dart';
 
-/// Status report model for external binary tools (FFmpeg, LibreOffice, ImageMagick, etc.).
+/// Status report model for conversion engines and native tools.
 class ToolStatus {
   final String name;
   final bool isInstalled;
@@ -36,6 +36,7 @@ class ToolResolver {
     String name, {
     List<String>? candidates,
   }) async {
+    if (Platform.isAndroid) return null;
     if (_cache.containsKey(name)) {
       return _cache[name];
     }
@@ -164,26 +165,44 @@ class ToolResolver {
   }
 
   /// Check health status of all conversion tools concurrently
-  static Future<List<ToolStatus>> checkAllTools() async {
-    if (Platform.isAndroid) {
-      return const [
+  static Future<List<ToolStatus>> checkAllTools({bool? isAndroidOverride}) async {
+    if (isAndroidOverride ?? Platform.isAndroid) {
+      final caps = await AndroidBridge.refreshCapabilities() ??
+          AndroidBridge.capabilities ??
+          const AndroidCapabilities();
+      final hasAudioJni = caps.audioEncoders.contains('LAME');
+      return [
         ToolStatus(
-          name: 'ffmpeg',
+          name: 'Media3 Transformer',
           isInstalled: true,
-          path: 'Bundled (FFmpegKit)',
-          category: 'Video & Audio',
+          path: caps.h264Hw
+              ? 'Hardware H.264${caps.hevcHw ? "/HEVC" : ""}'
+              : 'Device MediaCodec',
+          category: 'Video & Merge',
         ),
         ToolStatus(
-          name: 'pdfrenderer',
-          isInstalled: true,
-          path: 'Native Android SDK',
-          category: 'PDF to Image',
+          name: 'Native Audio (JNI)',
+          isInstalled: hasAudioJni,
+          path: hasAudioJni ? caps.audioEncoders : 'MediaCodec only',
+          category: 'MP3 / FLAC / M4A / WAV',
         ),
         ToolStatus(
-          name: 'imagedecoder',
+          name: 'ImageDecoder',
+          isInstalled: caps.sdkInt == 0 || caps.sdkInt >= 28,
+          path: 'Android API ${caps.sdkInt > 0 ? caps.sdkInt : "28+"}',
+          category: 'HEIC / WebP / Images',
+        ),
+        const ToolStatus(
+          name: 'PdfRenderer',
           isInstalled: true,
-          path: 'Native Android SDK',
-          category: 'HEIC Images',
+          path: 'Android SDK',
+          category: 'Multi-page PDF to Image',
+        ),
+        const ToolStatus(
+          name: 'WebView PDF',
+          isInstalled: true,
+          path: 'Android System WebView',
+          category: 'HTML to PDF',
         ),
       ];
     }
@@ -208,11 +227,11 @@ class ToolResolver {
     }));
   }
 
-  /// Cross-platform folder/file launcher (detached on desktop, native Intent on Android)
-  static Future<bool> openFolder(String path) async {
+  /// Cross-platform folder/file launcher
+  static Future<bool> openFolder(String path, {String? fileNameHint}) async {
     try {
       if (Platform.isAndroid) {
-        return await AndroidBridge.openPath(path);
+        return await AndroidBridge.openOutput(path, fileNameHint: fileNameHint);
       } else if (Platform.isWindows) {
         await Process.start('explorer.exe', [path],
             mode: ProcessStartMode.detached);

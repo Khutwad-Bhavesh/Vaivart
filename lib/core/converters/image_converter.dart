@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 
 import '../engine/tool_resolver.dart';
 import '../services/android_bridge.dart';
+import 'pdf_converter.dart';
+import 'svg_rasterizer.dart';
 
 Future<R> compute<Q, R>(FutureOr<R> Function(Q message) callback, Q message) {
   return Isolate.run(() => callback(message));
@@ -23,7 +25,6 @@ List<int> _encodeImage(img.Image decoded, String targetFormat) {
   switch (targetFormat.toUpperCase()) {
     case 'JPG':
     case 'JPEG':
-    case 'WEBP':
       return img.encodeJpg(decoded, quality: 95);
     case 'PNG':
       return img.encodePng(decoded);
@@ -42,9 +43,29 @@ List<int> _encodeImage(img.Image decoded, String targetFormat) {
       return img.encodeCur(decoded);
     case 'PVR':
       return img.encodePvr(decoded);
+    case 'WEBP':
+      throw Exception(
+          'Pure-Dart WebP encoding is unavailable; use Android native encoder or desktop ffmpeg/cwebp.');
     default:
       throw Exception('Unsupported format: $targetFormat');
   }
+}
+
+(int?, int?) _parseResolution(String? resolution) {
+  if (resolution == null || resolution.toLowerCase() == 'original') {
+    return (null, null);
+  }
+  if (resolution.contains('x')) {
+    final parts = resolution.split('x');
+    if (parts.length == 2) {
+      final w = int.tryParse(parts[0]);
+      final h = int.tryParse(parts[1]);
+      if (w != null && h != null && w > 0 && h > 0) {
+        return (w, h);
+      }
+    }
+  }
+  return (null, null);
 }
 
 Map<String, dynamic> _convertIsolate(Map<String, dynamic> args) {
@@ -55,15 +76,9 @@ Map<String, dynamic> _convertIsolate(Map<String, dynamic> args) {
 
   var decoded = _decodeImageFile(sourcePath, 'Could not decode image');
 
-  if (resolution != null && resolution.toLowerCase() != 'original') {
-    if (resolution.contains('x')) {
-      final parts = resolution.split('x');
-      final w = int.tryParse(parts[0]);
-      final h = int.tryParse(parts[1]);
-      if (w != null && h != null && w > 0 && h > 0) {
-        decoded = img.copyResize(decoded, width: w, height: h);
-      }
-    }
+  final (w, h) = _parseResolution(resolution);
+  if (w != null && h != null) {
+    decoded = img.copyResize(decoded, width: w, height: h);
   }
 
   final encoded = _encodeImage(decoded, targetFormat);
@@ -238,8 +253,20 @@ Map<String, dynamic> _resToImageIsolate(Map<String, dynamic> args) {
   return {'outPath': outPath};
 }
 
-/// Handles image conversions utilizing background isolates for compute and memory optimization.
+/// Handles image conversions utilizing Android native ImageDecoder/Bitmap (for
+/// real WebP, HEIC, EXIF, and low-RAM subsampling) and background isolates.
 class ImageConverter {
+  static const _androidNativeSources = {
+    'jpg',
+    'jpeg',
+    'png',
+    'webp',
+    'bmp',
+    'gif',
+    'heic',
+  };
+  static const _androidNativeTargets = {'JPG', 'JPEG', 'PNG', 'WEBP', 'BMP'};
+
   static Future<String> convert({
     required String sourcePath,
     required String targetFormat,
@@ -251,11 +278,66 @@ class ImageConverter {
       return imageToTres(sourcePath: sourcePath, outputDir: outputDir);
     } else if (tf == 'RES') {
       return imageToRes(sourcePath: sourcePath, outputDir: outputDir);
+    } else if (tf == 'PDF') {
+      return PdfConverter.imageToPdf(
+        imagePaths: [sourcePath],
+        outputDir: outputDir,
+        baseName: p.basenameWithoutExtension(sourcePath),
+      );
     }
 
     final baseName = p.basenameWithoutExtension(sourcePath);
     final outPath =
         p.join(outputDir, '$baseName.${targetFormat.toLowerCase()}');
+    final srcExt = p.extension(sourcePath).replaceFirst('.', '').toLowerCase();
+
+    if (Platform.isAndroid &&
+        _androidNativeSources.contains(srcExt) &&
+        _androidNativeTargets.contains(tf)) {
+      final (w, h) = _parseResolution(resolution);
+      return await AndroidBridge.decodeAndConvertImage(
+        sourcePath: sourcePath,
+        outPath: outPath,
+        targetFormat: tf,
+        targetWidth: w,
+        targetHeight: h,
+      );
+    }
+
+    if (Platform.isAndroid && tf == 'WEBP') {
+      final tempDir = await Directory.systemTemp.createTemp('vaivart_webp_');
+      try {
+        final tempPng = p.join(tempDir.path, '$baseName.png');
+        await compute(_convertIsolate, {
+          'sourcePath': sourcePath,
+          'targetFormat': 'PNG',
+          'resolution': resolution,
+          'outPath': tempPng,
+        });
+        return await AndroidBridge.decodeAndConvertImage(
+          sourcePath: tempPng,
+          outPath: outPath,
+          targetFormat: 'WEBP',
+        );
+      } finally {
+        try {
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    }
+
+    if (!Platform.isAndroid && tf == 'WEBP') {
+      final cwebp = await ToolResolver.findExecutable('cwebp');
+      if (cwebp != null) {
+        final res = await Process.run(cwebp, ['-q', '90', sourcePath, '-o', outPath]);
+        if (res.exitCode == 0) return outPath;
+      }
+      final ffmpeg = await ToolResolver.findExecutable('ffmpeg');
+      if (ffmpeg != null) {
+        final res = await Process.run(ffmpeg, ['-i', sourcePath, '-y', outPath]);
+        if (res.exitCode == 0) return outPath;
+      }
+    }
 
     await compute(_convertIsolate, {
       'sourcePath': sourcePath,
@@ -327,25 +409,31 @@ class ImageConverter {
     required String outputDir,
   }) async {
     final baseName = p.basenameWithoutExtension(sourcePath);
-    final tf = targetFormat.toLowerCase();
-    final outPath = p.join(outputDir, '$baseName.$tf');
+    final tf = targetFormat.toUpperCase();
+    final outPath = p.join(outputDir, '$baseName.${tf.toLowerCase()}');
 
     if (Platform.isAndroid) {
-      if (tf == 'jpg' || tf == 'jpeg' || tf == 'png' || tf == 'webp') {
-        await AndroidBridge.decodeHeicToImage(
+      if (tf == 'PDF') {
+        return PdfConverter.imageToPdf(
+          imagePaths: [sourcePath],
+          outputDir: outputDir,
+          baseName: baseName,
+        );
+      }
+      if (_androidNativeTargets.contains(tf)) {
+        return await AndroidBridge.decodeAndConvertImage(
           sourcePath: sourcePath,
           outPath: outPath,
-          format: tf,
+          targetFormat: tf,
         );
-        return outPath;
       }
       final tempDir = await Directory.systemTemp.createTemp('vaivart_heic_');
       try {
         final tempPng = p.join(tempDir.path, '$baseName.png');
-        await AndroidBridge.decodeHeicToImage(
+        await AndroidBridge.decodeAndConvertImage(
           sourcePath: sourcePath,
           outPath: tempPng,
-          format: 'png',
+          targetFormat: 'PNG',
         );
         return await convert(
           sourcePath: tempPng,
@@ -374,14 +462,41 @@ class ImageConverter {
     required String sourcePath,
     required String targetFormat,
     required String outputDir,
+    String? resolution,
   }) async {
-    if (Platform.isAndroid) {
-      throw Exception(
-          'SVG conversion is only supported on desktop (requires librsvg).');
-    }
     final baseName = p.basenameWithoutExtension(sourcePath);
-    final outPath =
-        p.join(outputDir, '$baseName.${targetFormat.toLowerCase()}');
+    final tf = targetFormat.toUpperCase();
+    final outPath = p.join(outputDir, '$baseName.${tf.toLowerCase()}');
+
+    if (Platform.isAndroid) {
+      final svgXml = await File(sourcePath).readAsString();
+      final (w, h) = _parseResolution(resolution);
+      final pngBytes = await rasterizeSvgToPngBytes(
+        svgXml,
+        targetWidth: w,
+        targetHeight: h,
+        opaqueWhite: tf == 'JPG' || tf == 'JPEG',
+      );
+      if (tf == 'PNG') {
+        await File(outPath).writeAsBytes(pngBytes, flush: true);
+        return outPath;
+      }
+      final tempDir = await Directory.systemTemp.createTemp('vaivart_svg_');
+      try {
+        final tempPng = p.join(tempDir.path, '$baseName.png');
+        await File(tempPng).writeAsBytes(pngBytes, flush: true);
+        return await convert(
+          sourcePath: tempPng,
+          targetFormat: targetFormat,
+          outputDir: outputDir,
+        );
+      } finally {
+        try {
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    }
+
     final binPath = await ToolResolver.findExecutable('rsvg-convert');
     if (binPath == null) {
       throw Exception('rsvg-convert not found. Please install librsvg.');

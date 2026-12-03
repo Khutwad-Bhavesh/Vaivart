@@ -3,7 +3,6 @@
 import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:vaivart/core/converters/converter_dispatcher.dart';
-import 'package:vaivart/core/converters/ffmpeg_process_runner.dart';
 import 'package:vaivart/core/engine/engine_config.dart';
 import 'package:vaivart/core/engine/tool_resolver.dart';
 import 'package:vaivart/core/models/conversion_job.dart';
@@ -15,32 +14,17 @@ import 'package:vaivart/tui/tui_app.dart';
 
 /// Entry point for the Vaivart Terminal UI (TUI) and Command-Line Interface (CLI).
 void main(List<String> args) async {
-  // CLI/TUI prints PID cleanly via onProcessPid instead of raw stderr lines.
-  FfmpegProcessRunner.debugLogger = (_) {};
-
-  final filteredArgs = <String>[];
-  for (final arg in args) {
-    if (arg == '--debug' || arg == '-d') {
-      FfmpegProcessRunner.debugOverride = true;
-    } else {
-      filteredArgs.add(arg);
-    }
-  }
-
-  if (filteredArgs.isEmpty ||
-      filteredArgs.contains('-i') ||
-      filteredArgs.contains('--interactive') ||
-      filteredArgs.contains('tui')) {
+  if (args.isEmpty || args.contains('-i') || args.contains('--interactive') || args.contains('tui')) {
     await TuiApp().run();
     return;
   }
 
-  final command = filteredArgs[0].toLowerCase();
+  final command = args[0].toLowerCase();
 
   switch (command) {
     case 'convert':
     case '-c':
-      await _handleConvertCli(filteredArgs.sublist(1));
+      await _handleConvertCli(args.sublist(1));
       break;
 
     case 'tools':
@@ -50,7 +34,7 @@ void main(List<String> args) async {
 
     case 'merge-video':
     case 'merge-videos':
-      await _handleMergeVideoCli(filteredArgs.sublist(1));
+      await _handleMergeVideoCli(args.sublist(1));
       break;
 
     case 'history':
@@ -67,7 +51,7 @@ void main(List<String> args) async {
     default:
       // Direct file conversion shorthand: vaivart input.png -t pdf
       if (File(command).existsSync()) {
-        await _handleConvertCli(filteredArgs);
+        await _handleConvertCli(args);
       } else {
         stdout.writeln('${TuiAnsi.coralRed}Unknown command or file not found: $command${TuiAnsi.reset}\n');
         _printHelp();
@@ -261,7 +245,6 @@ ${TuiAnsi.bold}${TuiAnsi.cyan}OPTIONS:${TuiAnsi.reset}
   -r, --resolution <RES>           Target video resolution (e.g. 1080p, 720p, 480p, 360p, 240p)
   -o, --output <DIR>               Custom output directory path
   -i, --interactive                Force interactive TUI dashboard mode
-  -d, --debug                      Show spawned FFmpeg process PID for debugging
 
 ${TuiAnsi.bold}${TuiAnsi.cyan}EXAMPLES:${TuiAnsi.reset}
   dart run bin/vaivart_tui.dart

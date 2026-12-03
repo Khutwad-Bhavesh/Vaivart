@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_typography.dart';
+import '../../core/services/android_bridge.dart';
 import '../../core/services/output_service.dart';
 import '../../core/engine/tool_resolver.dart';
 import '../../core/engine/engine_downloader.dart';
@@ -13,7 +14,9 @@ import '../../core/engine/update_checker_service.dart';
 import '../../core/engine/engine_config.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  final bool? isAndroidOverride;
+
+  const SettingsScreen({super.key, this.isAndroidOverride});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -33,6 +36,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
   List<ToolUpdateStatus> _updateStatuses = [];
   int _ffmpegBuildType = 0; // 0 = GPL, 1 = LGPL
 
+  // Android-specific settings state
+  int _pdfDpi = 200;
+  bool _pdfBundleZip = false;
+  bool _hardwareAccel = true;
+  int _cacheUsageBytes = 0;
+  bool _busyAndroidAction = false;
+
+  bool get _isAndroid => widget.isAndroidOverride ?? Platform.isAndroid;
+
   final _engines = ['Lightweight', 'Powerful', 'Manual'];
   final _engineSubs = [
     'Pure Dart conversion engines, zero external dependencies (~50MB)',
@@ -47,6 +59,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _load() async {
+    if (_isAndroid) {
+      final tools = await ToolResolver.checkAllTools(isAndroidOverride: true);
+      final cacheBytes = await AndroidBridge.getCacheUsageBytes();
+      await AndroidBridge.refreshCapabilities();
+      if (!mounted) return;
+      setState(() {
+        _outputDir = OutputService.getDisplayOutputLocation();
+        _pdfDpi = EngineConfig.getPdfRenderDpiSync();
+        _pdfBundleZip = EngineConfig.getPdfBundleZipSync();
+        _hardwareAccel = EngineConfig.getHardwareAccelSync();
+        _toolStatuses = tools;
+        _cacheUsageBytes = cacheBytes;
+        _loadingTools = false;
+      });
+      return;
+    }
+
     final engine = await EngineConfig.getEngine();
     final dir = await OutputService.getOutputDir();
     final command = await EngineDownloader.getRecommendedInstallCommand();
@@ -70,6 +99,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _refreshTools() async {
     setState(() => _loadingTools = true);
+    if (_isAndroid) {
+      await AndroidBridge.refreshCapabilities();
+      final tools = await ToolResolver.checkAllTools(isAndroidOverride: true);
+      final cacheBytes = await AndroidBridge.getCacheUsageBytes();
+      if (!mounted) return;
+      setState(() {
+        _toolStatuses = tools;
+        _cacheUsageBytes = cacheBytes;
+        _outputDir = OutputService.getDisplayOutputLocation();
+        _loadingTools = false;
+      });
+      return;
+    }
+
     final tools = await ToolResolver.checkAllTools();
     final updates = await UpdateCheckerService.checkForUpdates();
     if (!mounted) return;
@@ -204,8 +247,466 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
+  String _formatBytes(int bytes) {
+    if (bytes <= 0) return '0 B';
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  Future<void> _pickSafOutputDir() async {
+    setState(() => _busyAndroidAction = true);
+    try {
+      await AndroidBridge.pickSafOutputFolder();
+      if (!mounted) return;
+      setState(() => _outputDir = OutputService.getDisplayOutputLocation());
+    } finally {
+      if (mounted) setState(() => _busyAndroidAction = false);
+    }
+  }
+
+  Future<void> _resetSafOutputDir() async {
+    setState(() => _busyAndroidAction = true);
+    try {
+      await AndroidBridge.clearCustomOutputFolder();
+      if (!mounted) return;
+      setState(() => _outputDir = OutputService.getDisplayOutputLocation());
+    } finally {
+      if (mounted) setState(() => _busyAndroidAction = false);
+    }
+  }
+
+  Future<void> _clearAndroidCache() async {
+    setState(() => _busyAndroidAction = true);
+    try {
+      final before = _cacheUsageBytes;
+      final remaining = await AndroidBridge.clearTempCache();
+      final freed = (before - remaining).clamp(0, before);
+      if (!mounted) return;
+      setState(() => _cacheUsageBytes = remaining);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            freed > 0
+                ? 'Temp cache cleared (${_formatBytes(freed)} freed)'
+                : 'Temp cache cleared',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busyAndroidAction = false);
+    }
+  }
+
+  Widget _buildAndroidSettings(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? AppColors.darkBgSecondary : AppColors.lightBgSecondary;
+    final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
+    final textPrimary = isDark ? AppColors.darkText : AppColors.lightText;
+    final textSecondary =
+        isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary;
+    final textTertiary =
+        isDark ? AppColors.darkTextTertiary : AppColors.lightTextTertiary;
+    final caps = AndroidBridge.capabilities;
+
+    return Scaffold(
+      backgroundColor: isDark ? AppColors.darkBg : AppColors.lightBg,
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Settings',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                color: textPrimary,
+              ),
+            ),
+            const SizedBox(height: 20),
+
+            _SectionHeader(label: 'OUTPUT FOLDER', textTertiary: textTertiary),
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: bg,
+                border: Border.all(color: border, width: 0.5),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _outputDir.isEmpty
+                        ? OutputService.getDisplayOutputLocation()
+                        : _outputDir,
+                    style: AppTypography.body
+                        .copyWith(color: textPrimary, fontWeight: FontWeight.w500),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    AndroidBridge.safUri != null
+                        ? 'Saving to your chosen Storage Access Framework folder.'
+                        : 'Default Android Downloads/Vaivart folder (visible in Files app).',
+                    style: AppTypography.caption.copyWith(color: textTertiary),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed:
+                            _busyAndroidAction ? null : _pickSafOutputDir,
+                        icon: const Icon(Icons.folder_open_outlined, size: 16),
+                        label: const Text('Choose Folder (SAF)'),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 48),
+                          foregroundColor: textPrimary,
+                          side: BorderSide(color: border),
+                        ),
+                      ),
+                      if (AndroidBridge.safUri != null)
+                        TextButton(
+                          onPressed:
+                              _busyAndroidAction ? null : _resetSafOutputDir,
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(0, 48),
+                          ),
+                          child: const Text('Reset to Downloads/Vaivart'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 22),
+            _SectionHeader(
+                label: 'MEDIA & PDF PREFERENCES', textTertiary: textTertiary),
+            const SizedBox(height: 8),
+            Material(
+              color: bg,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+                side: BorderSide(color: border, width: 0.5),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    value: _hardwareAccel,
+                    activeTrackColor: AppColors.teal,
+                    title: Text(
+                      'Hardware video acceleration',
+                      style: AppTypography.label.copyWith(color: textPrimary),
+                    ),
+                    subtitle: Text(
+                      'Use device MediaCodec hardware encoders when available.',
+                      style: AppTypography.caption.copyWith(color: textTertiary),
+                    ),
+                    onChanged: (v) async {
+                      await EngineConfig.setHardwareAccel(v);
+                      if (mounted) setState(() => _hardwareAccel = v);
+                    },
+                  ),
+                  Divider(color: border, height: 16, thickness: 0.5),
+                  Text(
+                    'PDF to Image render quality',
+                    style: AppTypography.label.copyWith(color: textPrimary),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [150, 200, 300].map((dpi) {
+                      final active = _pdfDpi == dpi;
+                      return ChoiceChip(
+                        label: Text('$dpi DPI'),
+                        selected: active,
+                        selectedColor: AppColors.teal.withValues(alpha: 0.2),
+                        labelStyle: AppTypography.caption.copyWith(
+                          color: active ? AppColors.teal : textSecondary,
+                          fontWeight:
+                              active ? FontWeight.w600 : FontWeight.normal,
+                        ),
+                        onSelected: (_) async {
+                          await EngineConfig.setPdfRenderDpi(dpi);
+                          if (mounted) setState(() => _pdfDpi = dpi);
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    value: _pdfBundleZip,
+                    activeTrackColor: AppColors.teal,
+                    title: Text(
+                      'Bundle multi-page PDF renders as .zip',
+                      style: AppTypography.label.copyWith(color: textPrimary),
+                    ),
+                    subtitle: Text(
+                      'Instead of exporting one image per PDF page into Downloads.',
+                      style: AppTypography.caption.copyWith(color: textTertiary),
+                    ),
+                    onChanged: (v) async {
+                      await EngineConfig.setPdfBundleZip(v);
+                      if (mounted) setState(() => _pdfBundleZip = v);
+                    },
+                  ),
+                  ],
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 22),
+            _SectionHeader(
+                label: 'STORAGE & CACHE', textTertiary: textTertiary),
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: bg,
+                border: Border.all(color: border, width: 0.5),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Temporary cache usage',
+                          style:
+                              AppTypography.label.copyWith(color: textPrimary),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${_formatBytes(_cacheUsageBytes)} (staged & picked temp inputs)',
+                          style: AppTypography.caption
+                              .copyWith(color: textTertiary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: _busyAndroidAction ? null : _clearAndroidCache,
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size(0, 48),
+                      foregroundColor: textPrimary,
+                      side: BorderSide(color: border),
+                    ),
+                    child: const Text('Clear Cache'),
+                  ),
+                ],
+              ),
+            ),
+
+            if (caps?.allowMediaLibraryScan == true) ...[
+              const SizedBox(height: 22),
+              _SectionHeader(
+                  label: 'MEDIA ACCESS (GITHUB BUILD)',
+                  textTertiary: textTertiary),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: bg,
+                  border: Border.all(color: border, width: 0.5),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            caps?.hasMediaLibraryPermission == true
+                                ? 'Media library permission granted'
+                                : 'Media library permission not requested',
+                            style: AppTypography.label
+                                .copyWith(color: textPrimary),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Optional shortcut permission; Photo Picker always works.',
+                            style: AppTypography.caption
+                                .copyWith(color: textTertiary),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: (caps?.hasMediaLibraryPermission == true ||
+                              _busyAndroidAction)
+                          ? null
+                          : () async {
+                              await AndroidBridge
+                                  .requestMediaLibraryPermission();
+                              if (mounted) setState(() {});
+                            },
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 48),
+                        side: BorderSide(color: border),
+                      ),
+                      child: Text(
+                        caps?.hasMediaLibraryPermission == true
+                            ? 'Granted'
+                            : 'Allow',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
+            const SizedBox(height: 22),
+            Row(
+              children: [
+                _SectionHeader(
+                    label: 'NATIVE ENGINE DIAGNOSTICS',
+                    textTertiary: textTertiary),
+                const Spacer(),
+                IconButton(
+                  onPressed: _loadingTools ? null : _refreshTools,
+                  tooltip: 'Refresh diagnostics',
+                  icon: Icon(Icons.refresh_rounded,
+                      size: 18, color: textSecondary),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: bg,
+                border: Border.all(color: border, width: 0.5),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: _loadingTools
+                  ? const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 8),
+                      child: LinearProgressIndicator(
+                        color: AppColors.teal,
+                        minHeight: 2,
+                      ),
+                    )
+                  : Column(
+                      children: _toolStatuses.map((t) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: t.isInstalled
+                                      ? AppColors.teal
+                                      : textTertiary,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      t.name,
+                                      style: AppTypography.label
+                                          .copyWith(color: textPrimary),
+                                    ),
+                                    Text(
+                                      t.path?.isNotEmpty == true
+                                          ? '${t.category} • ${t.path}'
+                                          : t.category,
+                                      style: AppTypography.caption
+                                          .copyWith(color: textTertiary),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }).toList(),
+                    ),
+            ),
+
+            const SizedBox(height: 22),
+            _SectionHeader(
+                label: 'ARCHIVE / COMPRESSION', textTertiary: textTertiary),
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: bg,
+                border: Border.all(color: border, width: 0.5),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(
+                children: [
+                  const Text('🏆', style: TextStyle(fontSize: 24)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Respect to WinRAR',
+                          style: AppTypography.label
+                              .copyWith(color: textPrimary),
+                        ),
+                        Text(
+                          '30 years of compression excellence. Vaivart sticks to conversion.',
+                          style: AppTypography.caption
+                              .copyWith(color: textTertiary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton(
+                    onPressed: () =>
+                        AndroidBridge.openUrl('https://www.win-rar.com'),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 48),
+                    ),
+                    child: const Text('Visit'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_isAndroid) {
+      return _buildAndroidSettings(context);
+    }
+
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? AppColors.darkBgSecondary : AppColors.lightBgSecondary;
     final border = isDark ? AppColors.darkBorder : AppColors.lightBorder;
@@ -231,10 +732,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _SectionHeader(
                 label: 'CONVERSION ENGINE', textTertiary: textTertiary),
             const SizedBox(height: 10),
-            ...List.generate(Platform.isAndroid ? 2 : _engines.length, (i) {
+            ...List.generate(_engines.length, (i) {
               final isSelected = _engine == i;
               return GestureDetector(
-                behavior: HitTestBehavior.opaque,
                 onTap: () => _setEngine(i),
                 child: Container(
                   margin: const EdgeInsets.only(bottom: 8),
@@ -279,8 +779,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               );
             }),
 
-            // FFmpeg Build Type section — desktop only (Android bundles FFmpegKit statically)
-            if (!Platform.isAndroid && _engine != 0) ...[
+            // FFmpeg Build Type section — only visible for Powerful / Manual engines
+            if (_engine != 0) ...[
               const SizedBox(height: 24),
               _SectionHeader(
                   label: 'FFMPEG BUILD TYPE', textTertiary: textTertiary),
@@ -585,7 +1085,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           );
                         }),
-                        if (!Platform.isAndroid && _installCommand != null) ...[
+                        if (_installCommand != null) ...[
                           const Divider(height: 20),
                           Text(
                             'Install missing tools for ${_installCommand!.osName}:',
@@ -644,24 +1144,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _outputDir.isEmpty ? 'Loading...' : _outputDir,
-                          style: AppTypography.body
-                              .copyWith(color: textPrimary, fontSize: 12),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (Platform.isAndroid) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            'Also mirrored to Downloads/Vaivart',
-                            style: AppTypography.caption
-                                .copyWith(color: textTertiary, fontSize: 10),
-                          ),
-                        ],
-                      ],
+                    child: Text(
+                      _outputDir.isEmpty ? 'Loading...' : _outputDir,
+                      style: AppTypography.body
+                          .copyWith(color: textPrimary, fontSize: 12),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   const SizedBox(width: 12),

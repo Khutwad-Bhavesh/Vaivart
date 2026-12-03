@@ -1,312 +1,691 @@
 package com.vaivart.app
 
-import android.app.DownloadManager
-import android.content.ContentValues
+import android.Manifest
+import android.app.Activity
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.ImageDecoder
-import android.graphics.pdf.PdfRenderer
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.os.ParcelFileDescriptor
-import android.provider.MediaStore
 import android.system.Os
-import android.webkit.MimeTypeMap
-import androidx.core.content.FileProvider
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.media3.transformer.Transformer
+import com.vaivart.app.docs.AndroidImagePdfBridge
+import com.vaivart.app.intent.ShareIntentHandler
+import com.vaivart.app.media.Media3Converter
+import com.vaivart.app.media.NativeAudioEncoder
+import com.vaivart.app.service.ConversionForegroundService
+import com.vaivart.app.storage.OutputStorageManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 class MainActivity : FlutterActivity() {
     companion object {
-        private const val CHANNEL = "vaivart/android"
+        private const val METHOD_CHANNEL = "vaivart/android"
+        private const val EVENT_CHANNEL = "vaivart/android_events"
+        private const val REQ_SAF_FOLDER = 9101
+        private const val REQ_LEGACY_WRITE = 9102
+        private const val REQ_MEDIA_LIBRARY = 9103
+        private const val REQ_POST_NOTIFICATIONS = 9104
     }
 
     private val worker = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private var eventSink: EventChannel.EventSink? = null
+    private var pendingSafResult: MethodChannel.Result? = null
+    private var pendingPermissionResult: MethodChannel.Result? = null
+    private val pendingInitialShares = mutableListOf<String>()
+
+    private val activeCancelFlags = ConcurrentHashMap<String, AtomicBoolean>()
+    private val activeTransformers = ConcurrentHashMap<String, AtomicReference<Transformer?>>()
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        // Initialize writable paths before the Dart VM starts so pure-Dart
-        // services and background isolates resolve HOME and TMPDIR safely.
         try {
             Os.setenv("HOME", filesDir.absolutePath, true)
             Os.setenv("TMPDIR", cacheDir.absolutePath, true)
-            val downloadsDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                ?: File(filesDir, "Downloads")
-            downloadsDir.mkdirs()
-            Os.setenv("VAIVART_OUTPUT_DIR", downloadsDir.absolutePath, true)
+            val stagingDir = OutputStorageManager.getStagingDir(this)
+            Os.setenv("VAIVART_STAGING_DIR", stagingDir.absolutePath, true)
         } catch (_: Throwable) {
         }
         super.onCreate(savedInstanceState)
+
+        // Purge any orphaned staging/incoming files left behind by prior crashes,
+        // then inspect cold-start share/open intent.
+        worker.execute {
+            OutputStorageManager.clearTempCache(applicationContext)
+            val shared = ShareIntentHandler.extractStagedPaths(applicationContext, intent)
+            if (shared.isNotEmpty()) {
+                synchronized(pendingInitialShares) {
+                    pendingInitialShares.addAll(shared)
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        worker.execute {
+            val shared = ShareIntentHandler.extractStagedPaths(applicationContext, intent)
+            if (shared.isNotEmpty()) {
+                val sink = eventSink
+                if (sink != null) {
+                    emitEvent(mapOf("type" to "sharedFiles", "paths" to shared))
+                } else {
+                    synchronized(pendingInitialShares) {
+                        pendingInitialShares.addAll(shared)
+                    }
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
+        cancelAllActiveJobs()
+        ConversionForegroundService.registerCancelHandler(null)
+        ConversionForegroundService.stop(applicationContext)
         worker.shutdownNow()
         super.onDestroy()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+
+        ConversionForegroundService.registerCancelHandler {
+            cancelAllActiveJobs()
+            emitEvent(mapOf("type" to "cancelRequested"))
+        }
+
+        EventChannel(flutterEngine.dartExecutor.binaryMessenger, EVENT_CHANNEL)
+            .setStreamHandler(object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    eventSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    eventSink = null
+                }
+            })
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
             .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "getPaths" -> {
-                        val downloadsDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                            ?: File(filesDir, "Downloads")
-                        downloadsDir.mkdirs()
-                        result.success(
-                            mapOf(
-                                "filesDir" to filesDir.absolutePath,
-                                "cacheDir" to cacheDir.absolutePath,
-                                "downloadsDir" to downloadsDir.absolutePath,
-                                "sdkInt" to Build.VERSION.SDK_INT
-                            )
-                        )
-                    }
-
-                    "exportToDownloads" -> {
-                        val sourcePath = call.argument<String>("sourcePath")
-                        if (sourcePath.isNullOrBlank()) {
-                            result.error("INVALID_ARGS", "sourcePath is required", null)
-                            return@setMethodCallHandler
-                        }
-                        worker.execute {
-                            try {
-                                val exported = exportFileToDownloads(File(sourcePath))
-                                mainHandler.post { result.success(exported) }
-                            } catch (e: Throwable) {
-                                mainHandler.post {
-                                    result.error("EXPORT_FAILED", e.message, null)
-                                }
-                            }
-                        }
-                    }
-
-                    "openPath" -> {
-                        val path = call.argument<String>("path")
-                        if (path.isNullOrBlank()) {
-                            result.success(false)
-                            return@setMethodCallHandler
-                        }
-                        result.success(openFileOrFolder(path))
-                    }
-
-                    "renderPdfFirstPage" -> {
-                        val sourcePath = call.argument<String>("sourcePath")
-                        val outPath = call.argument<String>("outPath")
-                        val format = call.argument<String>("format") ?: "png"
-                        val dpi = call.argument<Int>("dpi") ?: 200
-                        if (sourcePath.isNullOrBlank() || outPath.isNullOrBlank()) {
-                            result.error("INVALID_ARGS", "sourcePath and outPath are required", null)
-                            return@setMethodCallHandler
-                        }
-                        worker.execute {
-                            try {
-                                renderPdfFirstPage(sourcePath, outPath, format, dpi)
-                                mainHandler.post { result.success(outPath) }
-                            } catch (e: Throwable) {
-                                mainHandler.post {
-                                    result.error("PDF_RENDER_FAILED", e.message, null)
-                                }
-                            }
-                        }
-                    }
-
-                    "decodeHeicToImage" -> {
-                        val sourcePath = call.argument<String>("sourcePath")
-                        val outPath = call.argument<String>("outPath")
-                        val format = call.argument<String>("format") ?: "jpg"
-                        if (sourcePath.isNullOrBlank() || outPath.isNullOrBlank()) {
-                            result.error("INVALID_ARGS", "sourcePath and outPath are required", null)
-                            return@setMethodCallHandler
-                        }
-                        worker.execute {
-                            try {
-                                decodeHeicToImage(sourcePath, outPath, format)
-                                mainHandler.post { result.success(outPath) }
-                            } catch (e: Throwable) {
-                                mainHandler.post {
-                                    result.error("HEIC_DECODE_FAILED", e.message, null)
-                                }
-                            }
-                        }
-                    }
-
-                    else -> result.notImplemented()
-                }
+                handleMethodCall(call, result)
             }
     }
 
-    private fun exportFileToDownloads(src: File): String? {
-        if (!src.exists() || !src.isFile) return null
-        val mime = guessMimeType(src.name)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val resolver = applicationContext.contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, src.name)
-                put(MediaStore.Downloads.MIME_TYPE, mime)
-                put(
-                    MediaStore.Downloads.RELATIVE_PATH,
-                    "${Environment.DIRECTORY_DOWNLOADS}/Vaivart"
+    private fun handleMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "getPaths" -> {
+                val stagingDir = OutputStorageManager.getStagingDir(this)
+                val safInfo = OutputStorageManager.getSafFolderInfo(this)
+                result.success(
+                    mapOf(
+                        "filesDir" to filesDir.absolutePath,
+                        "cacheDir" to cacheDir.absolutePath,
+                        "stagingDir" to stagingDir.absolutePath,
+                        "sdkInt" to Build.VERSION.SDK_INT,
+                        "safUri" to safInfo["uri"],
+                        "safLabel" to safInfo["label"]
+                    )
                 )
-                put(MediaStore.Downloads.IS_PENDING, 1)
             }
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                ?: return null
-            try {
-                resolver.openOutputStream(uri)?.use { out ->
-                    src.inputStream().use { input ->
-                        input.copyTo(out)
-                    }
-                } ?: throw IllegalStateException("Could not open MediaStore output stream")
-                values.clear()
-                values.put(MediaStore.Downloads.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
-                return "${Environment.DIRECTORY_DOWNLOADS}/Vaivart/${src.name}"
-            } catch (e: Throwable) {
-                try {
-                    resolver.delete(uri, null, null)
-                } catch (_: Throwable) {
+
+            "getDeviceCapabilities" -> {
+                worker.execute {
+                    val caps = HashMap<String, Any?>(Media3Converter.queryCodecCapabilities())
+                    caps["sdkInt"] = Build.VERSION.SDK_INT
+                    caps["allowMediaLibraryScan"] = BuildConfig.ALLOW_MEDIA_LIBRARY_SCAN
+                    caps["audioEncoders"] = NativeAudioEncoder.getEncoderVersions()
+                    caps["hasLegacyWritePermission"] =
+                        OutputStorageManager.hasLegacyWritePermission(applicationContext)
+                    caps["hasMediaLibraryPermission"] = hasMediaLibraryPermission()
+                    caps["hasNotificationPermission"] = hasNotificationPermission()
+                    val safInfo = OutputStorageManager.getSafFolderInfo(applicationContext)
+                    caps["safUri"] = safInfo["uri"]
+                    caps["safLabel"] = safInfo["label"]
+                    mainHandler.post { result.success(caps) }
                 }
-                throw e
             }
-        }
 
-        val pubDownloads =
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val targetDir = File(pubDownloads, "Vaivart")
-        targetDir.mkdirs()
-        val dest = File(targetDir, src.name)
-        src.inputStream().use { input ->
-            FileOutputStream(dest).use { out ->
-                input.copyTo(out)
-            }
-        }
-        return dest.absolutePath
-    }
-
-    private fun openFileOrFolder(path: String): Boolean {
-        return try {
-            val target = File(path)
-            if (target.exists() && target.isFile) {
-                val uri = FileProvider.getUriForFile(
-                    this,
-                    "${applicationContext.packageName}.fileprovider",
-                    target
-                )
-                val intent = Intent(Intent.ACTION_VIEW).apply {
-                    setDataAndType(uri, guessMimeType(target.name))
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            "consumeInitialSharedFiles" -> {
+                val items = synchronized(pendingInitialShares) {
+                    val copy = pendingInitialShares.toList()
+                    pendingInitialShares.clear()
+                    copy
                 }
-                startActivity(Intent.createChooser(intent, "Open converted file"))
-                true
-            } else {
-                val downloadsIntent = Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                startActivity(downloadsIntent)
-                true
+                result.success(items)
             }
-        } catch (_: Throwable) {
-            false
-        }
-    }
 
-    private fun renderPdfFirstPage(
-        sourcePath: String,
-        outPath: String,
-        format: String,
-        dpi: Int
-    ) {
-        val pfd = ParcelFileDescriptor.open(File(sourcePath), ParcelFileDescriptor.MODE_READ_ONLY)
-        try {
-            val renderer = PdfRenderer(pfd)
-            try {
-                if (renderer.pageCount <= 0) {
-                    throw IllegalStateException("PDF has no pages")
+            "pickSafOutputFolder" -> {
+                if (pendingSafResult != null) {
+                    result.error("BUSY", "Folder picker already active", null)
+                    return
                 }
-                val page = renderer.openPage(0)
-                try {
-                    val scale = dpi.coerceIn(72, 300) / 72.0f
-                    val width = (page.width * scale).toInt().coerceIn(1, 4096)
-                    val height = (page.height * scale).toInt().coerceIn(1, 4096)
-                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                    try {
-                        Canvas(bitmap).drawColor(Color.WHITE)
-                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                        saveBitmap(bitmap, outPath, format)
-                    } finally {
-                        bitmap.recycle()
-                    }
-                } finally {
-                    page.close()
+                pendingSafResult = result
+                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                    )
                 }
-            } finally {
-                renderer.close()
-            }
-        } finally {
-            pfd.close()
-        }
-    }
-
-    private fun decodeHeicToImage(sourcePath: String, outPath: String, format: String) {
-        val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val source = ImageDecoder.createSource(File(sourcePath))
-            ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
-                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-            }
-        } else {
-            BitmapFactory.decodeFile(sourcePath)
-                ?: throw UnsupportedOperationException("HEIC decoding requires Android 9+ (API 28).")
-        }
-
-        try {
-            saveBitmap(bitmap, outPath, format)
-        } finally {
-            bitmap.recycle()
-        }
-    }
-
-    private fun saveBitmap(bitmap: Bitmap, outPath: String, format: String) {
-        val target = File(outPath)
-        target.parentFile?.mkdirs()
-        val compressFormat = when (format.lowercase()) {
-            "jpg", "jpeg" -> Bitmap.CompressFormat.JPEG
-            "webp" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Bitmap.CompressFormat.WEBP_LOSSY
-            } else {
                 @Suppress("DEPRECATION")
-                Bitmap.CompressFormat.WEBP
+                startActivityForResult(intent, REQ_SAF_FOLDER)
             }
-            else -> Bitmap.CompressFormat.PNG
+
+            "clearCustomOutputFolder" -> {
+                OutputStorageManager.clearSafFolder(this)
+                result.success(true)
+            }
+
+            "ensureLegacyWritePermission" -> {
+                if (OutputStorageManager.hasLegacyWritePermission(this)) {
+                    result.success(true)
+                    return
+                }
+                if (pendingPermissionResult != null) {
+                    result.success(false)
+                    return
+                }
+                pendingPermissionResult = result
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                    REQ_LEGACY_WRITE
+                )
+            }
+
+            "requestMediaLibraryPermission" -> {
+                if (!BuildConfig.ALLOW_MEDIA_LIBRARY_SCAN) {
+                    result.success(false)
+                    return
+                }
+                if (hasMediaLibraryPermission()) {
+                    result.success(true)
+                    return
+                }
+                if (pendingPermissionResult != null) {
+                    result.success(false)
+                    return
+                }
+                val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    arrayOf(
+                        Manifest.permission.READ_MEDIA_IMAGES,
+                        Manifest.permission.READ_MEDIA_VIDEO,
+                        Manifest.permission.READ_MEDIA_AUDIO,
+                        Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                    )
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    arrayOf(
+                        Manifest.permission.READ_MEDIA_IMAGES,
+                        Manifest.permission.READ_MEDIA_VIDEO,
+                        Manifest.permission.READ_MEDIA_AUDIO
+                    )
+                } else {
+                    arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+                }
+                pendingPermissionResult = result
+                ActivityCompat.requestPermissions(this, perms, REQ_MEDIA_LIBRARY)
+            }
+
+            "requestNotificationPermissionIfNeeded" -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    !hasNotificationPermission() &&
+                    pendingPermissionResult == null
+                ) {
+                    pendingPermissionResult = result
+                    ActivityCompat.requestPermissions(
+                        this,
+                        arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                        REQ_POST_NOTIFICATIONS
+                    )
+                } else {
+                    result.success(hasNotificationPermission())
+                }
+            }
+
+            "startForegroundBatch" -> {
+                val title = call.argument<String>("title") ?: "Converting files"
+                val subtitle = call.argument<String>("subtitle") ?: "Working offline..."
+                val percent = call.argument<Int>("percent") ?: -1
+                ConversionForegroundService.startOrUpdate(applicationContext, title, subtitle, percent)
+                result.success(true)
+            }
+
+            "stopForegroundBatch" -> {
+                ConversionForegroundService.stop(applicationContext)
+                result.success(true)
+            }
+
+            "exportToOutput" -> {
+                val stagingPath = call.argument<String>("stagingPath")
+                val preferredName = call.argument<String>("preferredName")
+                if (stagingPath.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "stagingPath is required", null)
+                    return
+                }
+                worker.execute {
+                    try {
+                        val exported = OutputStorageManager.exportStagingFile(
+                            applicationContext,
+                            File(stagingPath),
+                            preferredName
+                        )
+                        mainHandler.post {
+                            result.success(
+                                mapOf(
+                                    "displayPath" to exported.displayPath,
+                                    "contentUri" to exported.contentUri,
+                                    "fileName" to exported.fileName
+                                )
+                            )
+                        }
+                    } catch (e: Throwable) {
+                        mainHandler.post {
+                            result.error("EXPORT_FAILED", e.message, null)
+                        }
+                    }
+                }
+            }
+
+            "openOutput" -> {
+                val target = call.argument<String>("uriOrPath")
+                val hint = call.argument<String>("fileNameHint")
+                if (target.isNullOrBlank()) {
+                    result.success(false)
+                    return
+                }
+                result.success(OutputStorageManager.openOutput(this, target, hint))
+            }
+
+            "shareOutput" -> {
+                val target = call.argument<String>("uriOrPath")
+                val hint = call.argument<String>("fileNameHint")
+                if (target.isNullOrBlank()) {
+                    result.success(false)
+                    return
+                }
+                result.success(OutputStorageManager.shareOutput(this, target, hint))
+            }
+
+            "outputExists" -> {
+                val target = call.argument<String>("uriOrPath")
+                if (target.isNullOrBlank()) {
+                    result.success(false)
+                    return
+                }
+                worker.execute {
+                    val exists = OutputStorageManager.outputExists(applicationContext, target)
+                    mainHandler.post { result.success(exists) }
+                }
+            }
+
+            "openUrl" -> {
+                val url = call.argument<String>("url")
+                if (url.isNullOrBlank()) {
+                    result.success(false)
+                    return
+                }
+                val ok = try {
+                    startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+                result.success(ok)
+            }
+
+            "convertMedia" -> {
+                val jobId = call.argument<String>("jobId") ?: System.nanoTime().toString()
+                val sourcePath = call.argument<String>("sourcePath")
+                val outPath = call.argument<String>("outPath")
+                val targetFormat = call.argument<String>("targetFormat")
+                val resolution = call.argument<String>("resolution")
+                if (sourcePath.isNullOrBlank() || outPath.isNullOrBlank() || targetFormat.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "sourcePath, outPath, and targetFormat are required", null)
+                    return
+                }
+
+                val cancelFlag = AtomicBoolean(false)
+                val transformerRef = AtomicReference<Transformer?>(null)
+                activeCancelFlags[jobId] = cancelFlag
+                activeTransformers[jobId] = transformerRef
+
+                worker.execute {
+                    try {
+                        Media3Converter.convertVideo(
+                            context = applicationContext,
+                            sourcePath = sourcePath,
+                            outPath = outPath,
+                            targetFormat = targetFormat,
+                            resolution = resolution,
+                            cancelFlag = cancelFlag,
+                            onActiveTransformer = { t -> transformerRef.set(t) },
+                            onProgress = { progress ->
+                                emitProgress(jobId, progress, "Converting to $targetFormat")
+                            }
+                        )
+                        mainHandler.post { result.success(outPath) }
+                    } catch (e: Throwable) {
+                        mainHandler.post {
+                            result.error("MEDIA_FAILED", e.message, null)
+                        }
+                    } finally {
+                        activeCancelFlags.remove(jobId)
+                        activeTransformers.remove(jobId)
+                    }
+                }
+            }
+
+            "mergeVideos" -> {
+                val jobId = call.argument<String>("jobId") ?: "video_merge"
+                val sourcePaths = call.argument<List<String>>("sourcePaths")
+                val outPath = call.argument<String>("outPath")
+                if (sourcePaths.isNullOrEmpty() || outPath.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "sourcePaths and outPath are required", null)
+                    return
+                }
+
+                val cancelFlag = AtomicBoolean(false)
+                val transformerRef = AtomicReference<Transformer?>(null)
+                activeCancelFlags[jobId] = cancelFlag
+                activeTransformers[jobId] = transformerRef
+
+                worker.execute {
+                    try {
+                        Media3Converter.mergeVideos(
+                            context = applicationContext,
+                            sourcePaths = sourcePaths,
+                            outPath = outPath,
+                            cancelFlag = cancelFlag,
+                            onActiveTransformer = { t -> transformerRef.set(t) },
+                            onProgress = { progress ->
+                                emitProgress(jobId, progress, "Merging ${sourcePaths.size} videos")
+                            }
+                        )
+                        mainHandler.post { result.success(outPath) }
+                    } catch (e: Throwable) {
+                        mainHandler.post {
+                            result.error("VIDEO_MERGE_FAILED", e.message, null)
+                        }
+                    } finally {
+                        activeCancelFlags.remove(jobId)
+                        activeTransformers.remove(jobId)
+                    }
+                }
+            }
+
+            "cancelJob" -> {
+                val jobId = call.argument<String>("jobId")
+                if (jobId.isNullOrBlank()) {
+                    cancelAllActiveJobs()
+                } else {
+                    cancelJob(jobId)
+                }
+                result.success(true)
+            }
+
+            "decodeAndConvertImage" -> {
+                val sourcePath = call.argument<String>("sourcePath")
+                val outPath = call.argument<String>("outPath")
+                val targetFormat = call.argument<String>("targetFormat") ?: "png"
+                val targetWidth = call.argument<Int>("targetWidth")
+                val targetHeight = call.argument<Int>("targetHeight")
+                if (sourcePath.isNullOrBlank() || outPath.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "sourcePath and outPath are required", null)
+                    return
+                }
+                worker.execute {
+                    try {
+                        AndroidImagePdfBridge.convertImage(
+                            sourcePath = sourcePath,
+                            outPath = outPath,
+                            targetFormat = targetFormat,
+                            targetWidth = targetWidth,
+                            targetHeight = targetHeight
+                        )
+                        mainHandler.post { result.success(outPath) }
+                    } catch (e: Throwable) {
+                        mainHandler.post { result.error("IMAGE_FAILED", e.message, null) }
+                    }
+                }
+            }
+
+            "prepareImageForPdf" -> {
+                val sourcePath = call.argument<String>("sourcePath")
+                val outPath = call.argument<String>("outPath")
+                val maxDim = call.argument<Int>("maxDimension") ?: 2400
+                if (sourcePath.isNullOrBlank() || outPath.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "sourcePath and outPath are required", null)
+                    return
+                }
+                worker.execute {
+                    try {
+                        AndroidImagePdfBridge.prepareImageForPdf(sourcePath, outPath, maxDim)
+                        val actualOut = if (File(outPath).exists()) {
+                            outPath
+                        } else {
+                            // If alpha image was encoded as png or jpg
+                            outPath
+                        }
+                        mainHandler.post { result.success(actualOut) }
+                    } catch (e: Throwable) {
+                        mainHandler.post { result.error("IMAGE_PREP_FAILED", e.message, null) }
+                    }
+                }
+            }
+
+            "getPdfPageCount" -> {
+                val sourcePath = call.argument<String>("sourcePath")
+                if (sourcePath.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "sourcePath is required", null)
+                    return
+                }
+                worker.execute {
+                    try {
+                        val count = AndroidImagePdfBridge.getPdfPageCount(sourcePath)
+                        mainHandler.post { result.success(count) }
+                    } catch (e: Throwable) {
+                        mainHandler.post { result.error("PDF_INFO_FAILED", e.message, null) }
+                    }
+                }
+            }
+
+            "renderPdfPages" -> {
+                val jobId = call.argument<String>("jobId") ?: "pdf_render"
+                val sourcePath = call.argument<String>("sourcePath")
+                val outDir = call.argument<String>("outDir")
+                val baseName = call.argument<String>("baseName") ?: "page"
+                val format = call.argument<String>("format") ?: "png"
+                val dpi = call.argument<Int>("dpi") ?: 200
+                val pages = call.argument<List<Int>>("pages")
+                val bundleZip = call.argument<Boolean>("bundleZip") ?: false
+                if (sourcePath.isNullOrBlank() || outDir.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "sourcePath and outDir are required", null)
+                    return
+                }
+                worker.execute {
+                    try {
+                        val paths = AndroidImagePdfBridge.renderPdfPages(
+                            sourcePath = sourcePath,
+                            outDir = outDir,
+                            baseName = baseName,
+                            format = format,
+                            dpi = dpi,
+                            pagesOneBased = pages,
+                            bundleZip = bundleZip,
+                            onProgress = { p -> emitProgress(jobId, p, "Rendering PDF pages") }
+                        )
+                        mainHandler.post { result.success(paths) }
+                    } catch (e: Throwable) {
+                        mainHandler.post { result.error("PDF_RENDER_FAILED", e.message, null) }
+                    }
+                }
+            }
+
+            "renderHtmlToPdf" -> {
+                val sourcePath = call.argument<String>("sourcePath")
+                val outPath = call.argument<String>("outPath")
+                if (sourcePath.isNullOrBlank() || outPath.isNullOrBlank()) {
+                    result.error("INVALID_ARGS", "sourcePath and outPath are required", null)
+                    return
+                }
+                worker.execute {
+                    try {
+                        AndroidImagePdfBridge.renderHtmlToPdf(applicationContext, sourcePath, outPath)
+                        mainHandler.post { result.success(outPath) }
+                    } catch (e: Throwable) {
+                        mainHandler.post { result.error("HTML_PDF_FAILED", e.message, null) }
+                    }
+                }
+            }
+
+            "getCacheUsageBytes" -> {
+                worker.execute {
+                    val bytes = OutputStorageManager.getCacheUsageBytes(applicationContext)
+                    mainHandler.post { result.success(bytes) }
+                }
+            }
+
+            "clearTempCache" -> {
+                worker.execute {
+                    val remaining = OutputStorageManager.clearTempCache(applicationContext)
+                    mainHandler.post { result.success(remaining) }
+                }
+            }
+
+            "deleteCachedFile" -> {
+                val path = call.argument<String>("path")
+                if (path.isNullOrBlank()) {
+                    result.success(false)
+                    return
+                }
+                worker.execute {
+                    val deleted = OutputStorageManager.deleteIfInsideCache(
+                        applicationContext,
+                        File(path)
+                    )
+                    mainHandler.post { result.success(deleted) }
+                }
+            }
+
+            else -> result.notImplemented()
         }
-        FileOutputStream(target).use { out ->
-            if (!bitmap.compress(compressFormat, 95, out)) {
-                throw IllegalStateException("Failed to encode bitmap as $format")
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_SAF_FOLDER) {
+            val res = pendingSafResult
+            pendingSafResult = null
+            if (res == null) return
+            if (resultCode == Activity.RESULT_OK && data?.data != null) {
+                try {
+                    val info = OutputStorageManager.saveSafFolder(this, data.data!!)
+                    res.success(info)
+                } catch (e: Throwable) {
+                    res.error("SAF_FAILED", e.message, null)
+                }
+            } else {
+                res.success(null)
             }
         }
     }
 
-    private fun guessMimeType(fileName: String): String {
-        val ext = fileName.substringAfterLast('.', "").lowercase()
-        if (ext.isEmpty()) return "application/octet-stream"
-        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-            ?: when (ext) {
-                "md" -> "text/markdown"
-                "csv" -> "text/csv"
-                "json" -> "application/json"
-                "pdf" -> "application/pdf"
-                else -> "application/octet-stream"
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        val res = pendingPermissionResult ?: return
+        pendingPermissionResult = null
+        when (requestCode) {
+            REQ_LEGACY_WRITE -> res.success(OutputStorageManager.hasLegacyWritePermission(this))
+            REQ_MEDIA_LIBRARY -> res.success(hasMediaLibraryPermission())
+            REQ_POST_NOTIFICATIONS -> res.success(hasNotificationPermission())
+            else -> res.success(false)
+        }
+    }
+
+    private fun hasMediaLibraryPermission(): Boolean {
+        if (!BuildConfig.ALLOW_MEDIA_LIBRARY_SCAN) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES) ==
+                PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+                ) == PackageManager.PERMISSION_GRANTED
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES) ==
+                PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun hasNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun cancelJob(jobId: String) {
+        activeCancelFlags[jobId]?.set(true)
+        mainHandler.post {
+            try {
+                activeTransformers[jobId]?.get()?.cancel()
+            } catch (_: Throwable) {
             }
+        }
+    }
+
+    private fun cancelAllActiveJobs() {
+        for (key in activeCancelFlags.keys.toList()) {
+            cancelJob(key)
+        }
+    }
+
+    private fun emitProgress(jobId: String, progress: Double, stage: String) {
+        emitEvent(
+            mapOf(
+                "type" to "progress",
+                "jobId" to jobId,
+                "progress" to progress,
+                "stage" to stage
+            )
+        )
+    }
+
+    private fun emitEvent(payload: Map<String, Any?>) {
+        mainHandler.post {
+            try {
+                eventSink?.success(payload)
+            } catch (_: Throwable) {
+            }
+        }
     }
 }
