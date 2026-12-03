@@ -59,14 +59,14 @@ jobs:
       - name: Fetch dependencies
         run: flutter pub get
 
-      - name: Run Android Kotlin unit tests
-        run: ./android/gradlew -p android :app:testGithubDebugUnitTest :app:testPlayDebugUnitTest
-
       - name: Build github debug APK
         run: flutter build apk --debug --flavor github
 
       - name: Build play debug APK
         run: flutter build apk --debug --flavor play
+
+      - name: Run Android Kotlin unit tests
+        run: ./android/gradlew -p android :app:testGithubDebugUnitTest :app:testPlayDebugUnitTest
 
       - name: Verify 16 KB ELF alignment on native JNI libraries
         run: |

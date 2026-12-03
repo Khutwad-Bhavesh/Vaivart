@@ -478,7 +478,59 @@ String _extractTextSyncfusionIsolate(String sourcePath) {
   final doc = syncfusion.PdfDocument(inputBytes: bytes);
   try {
     final extractor = syncfusion.PdfTextExtractor(doc);
-    return extractor.extractText(layoutText: true).trim();
+    final out = StringBuffer();
+    for (int pIdx = 0; pIdx < doc.pages.count; pIdx++) {
+      final pageLines = extractor.extractTextLines(
+        startPageIndex: pIdx,
+        endPageIndex: pIdx,
+      );
+      if (pageLines.isEmpty) continue;
+
+      final entries = <({double top, double left, String text})>[];
+      for (final line in pageLines) {
+        final words = line.wordCollection;
+        if (words.isNotEmpty) {
+          for (final w in words) {
+            final t = w.text.trim();
+            if (t.isNotEmpty) {
+              entries.add((top: w.bounds.top, left: w.bounds.left, text: t));
+            }
+          }
+        } else {
+          final t = line.text.trim();
+          if (t.isNotEmpty) {
+            entries.add((top: line.bounds.top, left: line.bounds.left, text: t));
+          }
+        }
+      }
+      if (entries.isEmpty) continue;
+
+      entries.sort((a, b) {
+        final dy = a.top - b.top;
+        if (dy.abs() > 3.0) return dy < 0 ? -1 : 1;
+        return a.left.compareTo(b.left);
+      });
+
+      double? currentTop;
+      final lineBuf = StringBuffer();
+      for (final e in entries) {
+        if (currentTop == null || (e.top - currentTop).abs() > 3.0) {
+          if (lineBuf.isNotEmpty) {
+            out.writeln(lineBuf.toString());
+            lineBuf.clear();
+          }
+          currentTop = e.top;
+        } else {
+          lineBuf.write(' ');
+        }
+        lineBuf.write(e.text);
+      }
+      if (lineBuf.isNotEmpty) {
+        out.writeln(lineBuf.toString());
+      }
+    }
+    final result = out.toString().trim();
+    return result.isNotEmpty ? result : extractor.extractText().trim();
   } finally {
     doc.dispose();
   }
