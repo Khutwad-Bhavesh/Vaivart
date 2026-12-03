@@ -486,20 +486,32 @@ String _extractTextSyncfusionIsolate(String sourcePath) {
       );
       if (pageLines.isEmpty) continue;
 
-      final entries = <({double top, double left, String text})>[];
+      final entries = <({double top, double left, double right, double height, String text})>[];
       for (final line in pageLines) {
         final words = line.wordCollection;
         if (words.isNotEmpty) {
           for (final w in words) {
             final t = w.text.trim();
             if (t.isNotEmpty) {
-              entries.add((top: w.bounds.top, left: w.bounds.left, text: t));
+              entries.add((
+                top: w.bounds.top,
+                left: w.bounds.left,
+                right: w.bounds.right,
+                height: w.bounds.height,
+                text: t,
+              ));
             }
           }
         } else {
           final t = line.text.trim();
           if (t.isNotEmpty) {
-            entries.add((top: line.bounds.top, left: line.bounds.left, text: t));
+            entries.add((
+              top: line.bounds.top,
+              left: line.bounds.left,
+              right: line.bounds.right,
+              height: line.bounds.height,
+              text: t,
+            ));
           }
         }
       }
@@ -512,6 +524,7 @@ String _extractTextSyncfusionIsolate(String sourcePath) {
       });
 
       double? currentTop;
+      double? prevRight;
       final lineBuf = StringBuffer();
       for (final e in entries) {
         if (currentTop == null || (e.top - currentTop).abs() > 3.0) {
@@ -520,10 +533,15 @@ String _extractTextSyncfusionIsolate(String sourcePath) {
             lineBuf.clear();
           }
           currentTop = e.top;
-        } else {
-          lineBuf.write(' ');
+          prevRight = null;
+        } else if (prevRight != null) {
+          final spaceThreshold = (e.height * 0.12).clamp(1.2, 3.0);
+          if (e.left - prevRight > spaceThreshold) {
+            lineBuf.write(' ');
+          }
         }
         lineBuf.write(e.text);
+        prevRight = e.right;
       }
       if (lineBuf.isNotEmpty) {
         out.writeln(lineBuf.toString());

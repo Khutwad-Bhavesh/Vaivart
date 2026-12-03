@@ -41,6 +41,8 @@ class _StubBounds {
   const _StubBounds();
   double get top => 0;
   double get left => 0;
+  double get right => 0;
+  double get height => 0;
 }
 
 class _StubPages {

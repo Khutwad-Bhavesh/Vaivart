@@ -80,12 +80,10 @@ android {
         release {
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
-            } else if (System.getenv("CI") == "true") {
-                throw GradleException(
-                    "Release signing credentials are required in CI (key.properties or VAIVART_KEYSTORE_* env vars)."
-                )
             } else {
-                logger.warn("Vaivart: key.properties not found; signing local release with debug keystore.")
+                if (System.getenv("CI") != "true") {
+                    logger.warn("Vaivart: key.properties not found; signing local release with debug keystore.")
+                }
                 signingConfig = signingConfigs.getByName("debug")
             }
             isMinifyEnabled = true
@@ -129,4 +127,17 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+if (!hasReleaseSigning && System.getenv("CI") == "true") {
+    gradle.taskGraph.whenReady {
+        val buildingRelease = allTasks.any {
+            it.project == project && it.name.contains("Release", ignoreCase = true)
+        }
+        if (buildingRelease) {
+            throw GradleException(
+                "Release signing credentials are required in CI (key.properties or VAIVART_KEYSTORE_* env vars)."
+            )
+        }
+    }
 }
