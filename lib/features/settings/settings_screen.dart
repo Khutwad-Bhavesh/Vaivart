@@ -732,10 +732,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _SectionHeader(
                 label: 'CONVERSION ENGINE', textTertiary: textTertiary),
             const SizedBox(height: 10),
-            ...List.generate(Platform.isAndroid ? 2 : _engines.length, (i) {
+            ...List.generate(_engines.length, (i) {
               final isSelected = _engine == i;
               return GestureDetector(
-                behavior: HitTestBehavior.opaque,
                 onTap: () => _setEngine(i),
                 child: Container(
                   margin: const EdgeInsets.only(bottom: 8),
@@ -780,8 +779,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               );
             }),
 
-            // FFmpeg Build Type section — desktop only (Android bundles FFmpegKit statically)
-            if (!Platform.isAndroid && _engine != 0) ...[
+            // FFmpeg Build Type section — only visible for Powerful / Manual engines
+            if (_engine != 0) ...[
               const SizedBox(height: 24),
               _SectionHeader(
                   label: 'FFMPEG BUILD TYPE', textTertiary: textTertiary),
@@ -1086,7 +1085,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           );
                         }),
-                        if (!Platform.isAndroid && _installCommand != null) ...[
+                        if (_installCommand != null) ...[
                           const Divider(height: 20),
                           Text(
                             'Install missing tools for ${_installCommand!.osName}:',
@@ -1145,24 +1144,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _outputDir.isEmpty ? 'Loading...' : _outputDir,
-                          style: AppTypography.body
-                              .copyWith(color: textPrimary, fontSize: 12),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (Platform.isAndroid) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            'Also mirrored to Downloads/Vaivart',
-                            style: AppTypography.caption
-                                .copyWith(color: textTertiary, fontSize: 10),
-                          ),
-                        ],
-                      ],
+                    child: Text(
+                      _outputDir.isEmpty ? 'Loading...' : _outputDir,
+                      style: AppTypography.body
+                          .copyWith(color: textPrimary, fontSize: 12),
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   const SizedBox(width: 12),

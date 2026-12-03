@@ -165,11 +165,7 @@ class PdfToolsConverter {
         outputDir, 'merged_${DateTime.now().millisecondsSinceEpoch}.pdf');
     final pathsCopy = List<String>.of(sourcePaths);
     try {
-      final result = await Isolate.run(() => _mergeIsolate(pathsCopy, outPath));
-      if (Platform.isAndroid) {
-        await AndroidBridge.exportToDownloads(result);
-      }
-      return result;
+      return await Isolate.run(() => _mergeIsolate(pathsCopy, outPath));
     } finally {
       MemoryOptimizer.trim(force: true);
     }
@@ -181,14 +177,8 @@ class PdfToolsConverter {
     required String rangeStr,
   }) async {
     try {
-      final results = await Isolate.run(
+      return await Isolate.run(
           () => _splitByRangeIsolate(sourcePath, outputDir, rangeStr));
-      if (Platform.isAndroid) {
-        for (final path in results) {
-          await AndroidBridge.exportToDownloads(path);
-        }
-      }
-      return results;
     } finally {
       MemoryOptimizer.trim(force: true);
     }
@@ -200,14 +190,8 @@ class PdfToolsConverter {
     required int n,
   }) async {
     try {
-      final results = await Isolate.run(
+      return await Isolate.run(
           () => _splitEveryNIsolate(sourcePath, outputDir, n));
-      if (Platform.isAndroid) {
-        for (final path in results) {
-          await AndroidBridge.exportToDownloads(path);
-        }
-      }
-      return results;
     } finally {
       MemoryOptimizer.trim(force: true);
     }
@@ -218,14 +202,8 @@ class PdfToolsConverter {
     required String outputDir,
   }) async {
     try {
-      final results = await Isolate.run(
+      return await Isolate.run(
           () => _splitOddEvenIsolate(sourcePath, outputDir));
-      if (Platform.isAndroid) {
-        for (final path in results) {
-          await AndroidBridge.exportToDownloads(path);
-        }
-      }
-      return results;
     } finally {
       MemoryOptimizer.trim(force: true);
     }
