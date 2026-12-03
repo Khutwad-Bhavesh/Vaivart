@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vaivart/core/converters/document_converter.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group('DocumentConverter PDF <-> MD Tests', () {
     late Directory tempDir;
 

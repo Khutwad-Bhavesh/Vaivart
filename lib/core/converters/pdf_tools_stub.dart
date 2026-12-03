@@ -22,7 +22,7 @@ class PdfDocument {
 class PdfTextExtractor {
   final PdfDocument document;
   PdfTextExtractor(this.document);
-  String extractText({int? startPageIndex, int? endPageIndex}) => '';
+  String extractText({int? startPageIndex, int? endPageIndex, bool? layoutText}) => '';
 }
 
 class _StubPages {

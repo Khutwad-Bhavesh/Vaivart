@@ -478,7 +478,7 @@ String _extractTextSyncfusionIsolate(String sourcePath) {
   final doc = syncfusion.PdfDocument(inputBytes: bytes);
   try {
     final extractor = syncfusion.PdfTextExtractor(doc);
-    return extractor.extractText().trim();
+    return extractor.extractText(layoutText: true).trim();
   } finally {
     doc.dispose();
   }
