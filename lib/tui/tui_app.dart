@@ -25,6 +25,7 @@ class TuiApp {
       'ICO',
       'TIFF',
       'TGA',
+      'SVG',
       'RES',
       'TRES'
     ],
@@ -37,6 +38,7 @@ class TuiApp {
       'ICO',
       'TIFF',
       'TGA',
+      'SVG',
       'RES',
       'TRES'
     ],
@@ -49,6 +51,7 @@ class TuiApp {
       'ICO',
       'TIFF',
       'TGA',
+      'SVG',
       'RES',
       'TRES'
     ],
@@ -61,13 +64,14 @@ class TuiApp {
       'ICO',
       'TIFF',
       'TGA',
+      'SVG',
       'RES',
       'TRES'
     ],
-    'bmp': ['PNG', 'JPG', 'WEBP', 'PDF', 'TIFF', 'TGA', 'RES', 'TRES'],
-    'gif': ['PNG', 'JPG', 'MP4', 'WEBP', 'BMP', 'RES', 'TRES'],
+    'bmp': ['PNG', 'JPG', 'WEBP', 'PDF', 'TIFF', 'TGA', 'SVG', 'RES', 'TRES'],
+    'gif': ['PNG', 'JPG', 'MP4', 'WEBP', 'BMP', 'SVG', 'RES', 'TRES'],
     'svg': ['PNG', 'JPG', 'PDF', 'RES', 'TRES'],
-    'ico': ['PNG', 'JPG', 'BMP', 'RES', 'TRES'],
+    'ico': ['PNG', 'JPG', 'BMP', 'SVG', 'RES', 'TRES'],
     'res': ['PNG', 'JPG', 'WEBP', 'BMP', 'TIFF', 'TGA'],
     'tres': ['PNG', 'JPG', 'WEBP', 'BMP', 'TIFF', 'TGA'],
 
@@ -114,7 +118,7 @@ class TuiApp {
       final engine = await EngineConfig.getEngine();
 
       stdout.writeln(
-        '  ${TuiAnsi.bold}${TuiAnsi.white}Version:${TuiAnsi.reset} ${TuiAnsi.gold}v1.2.0${TuiAnsi.reset}  │  '
+        '  ${TuiAnsi.bold}${TuiAnsi.white}Version:${TuiAnsi.reset} ${TuiAnsi.gold}v1.3.0${TuiAnsi.reset}  │  '
         '${TuiAnsi.bold}${TuiAnsi.white}Engine Mode:${TuiAnsi.reset} ${TuiAnsi.emerald}${engine.name.toUpperCase()}${TuiAnsi.reset}  │  '
         '${TuiAnsi.bold}${TuiAnsi.white}Output Dir:${TuiAnsi.reset} ${TuiAnsi.skyBlue}$outputDir${TuiAnsi.reset}\n',
       );
@@ -610,7 +614,7 @@ class TuiApp {
     stdout.writeln(
         '  ─────────────── ───────────────────────────────────────────────────');
     stdout.writeln(
-        '  📷 Images        PNG, JPG, WEBP, BMP, GIF, SVG, ICO -> PNG/JPG/WEBP/PDF');
+        '  📷 Images        PNG, JPG, WEBP, BMP, GIF, SVG, ICO -> PNG/JPG/WEBP/SVG/PDF');
     stdout.writeln(
         '  📄 Documents     DOCX, PPTX, PPT, EPUB, TXT, MD, HTML -> PDF/HTML/TXT');
     stdout.writeln(
