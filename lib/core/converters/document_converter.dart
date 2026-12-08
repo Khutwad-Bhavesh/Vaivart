@@ -34,6 +34,12 @@ final _htmlScriptRe = RegExp(r'<script[^>]*>.*?</script>', dotAll: true);
 final _htmlBrRe = RegExp(r'<br\s*/?>', caseSensitive: false);
 final _htmlPRe = RegExp(r'<p[^>]*>', caseSensitive: false);
 final _htmlTagRe = RegExp(r'<[^>]+>');
+final _wsRe = RegExp(r'\s+');
+final _lineBreakRe = RegExp(r'\r?\n');
+final _combiningMarkStartRe = RegExp(
+  r'^[\u0300-\u036F\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963\u200C\u200D]',
+);
+
 final _multiNewlineRe = RegExp(r'\n{3,}');
 final _bulletRe = RegExp(r'[\uF0B7\u2022\u25CF\u25AA\u25E6]\s*');
 
@@ -473,64 +479,87 @@ Future<String> _mdToPdfIsolate(
   return outPath;
 }
 
+String _joinRawTokens(List<String> tokens) {
+  final sb = StringBuffer();
+  for (final token in tokens) {
+    if (sb.isNotEmpty && !_combiningMarkStartRe.hasMatch(token)) {
+      sb.write(' ');
+    }
+    sb.write(token);
+  }
+  return sb.toString();
+}
+
 String _extractTextSyncfusionIsolate(String sourcePath) {
   final bytes = File(sourcePath).readAsBytesSync();
   final doc = syncfusion.PdfDocument(inputBytes: bytes);
   try {
     final extractor = syncfusion.PdfTextExtractor(doc);
+    final raw = extractor.extractText().trim();
+    if (raw.isEmpty) return '';
+
+    final layout = extractor.extractText(layoutText: true).trim();
+    if (layout.isEmpty) return raw;
+
+    // package:pdf positions each word via Td without emitting literal space
+    // characters, causing layoutText:true to concatenate words while raw
+    // extractText() separates positioned tokens with newlines. Reconstruct
+    // missing spaces by aligning layout lines with raw tokens.
+    final rawTokens = raw
+        .split(_lineBreakRe)
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (rawTokens.isEmpty) return layout;
+
+    final layoutLines = layout.split(_lineBreakRe);
     final out = StringBuffer();
-    for (int pIdx = 0; pIdx < doc.pages.count; pIdx++) {
-      final pageLines = extractor.extractTextLines(
-        startPageIndex: pIdx,
-        endPageIndex: pIdx,
-      );
-      if (pageLines.isEmpty) continue;
+    int ti = 0;
 
-      final entries = <({double top, double left, String text})>[];
-      for (final line in pageLines) {
-        final words = line.wordCollection;
-        if (words.isNotEmpty) {
-          for (final w in words) {
-            final t = w.text.trim();
-            if (t.isNotEmpty) {
-              entries.add((top: w.bounds.top, left: w.bounds.left, text: t));
-            }
-          }
-        } else {
-          final t = line.text.trim();
-          if (t.isNotEmpty) {
-            entries.add((top: line.bounds.top, left: line.bounds.left, text: t));
-          }
-        }
+    for (final layoutLine in layoutLines) {
+      final compactLine = layoutLine.replaceAll(_wsRe, '');
+      if (compactLine.isEmpty) {
+        out.writeln();
+        continue;
       }
-      if (entries.isEmpty) continue;
 
-      entries.sort((a, b) {
-        final dy = a.top - b.top;
-        if (dy.abs() > 3.0) return dy < 0 ? -1 : 1;
-        return a.left.compareTo(b.left);
-      });
-
-      double? currentTop;
-      final lineBuf = StringBuffer();
-      for (final e in entries) {
-        if (currentTop == null || (e.top - currentTop).abs() > 3.0) {
-          if (lineBuf.isNotEmpty) {
-            out.writeln(lineBuf.toString());
-            lineBuf.clear();
-          }
-          currentTop = e.top;
-        } else {
-          lineBuf.write(' ');
+      final lineTokens = <String>[];
+      int pos = 0;
+      bool matched = true;
+      while (pos < compactLine.length && ti < rawTokens.length) {
+        final token = rawTokens[ti];
+        final compactToken = token.replaceAll(_wsRe, '');
+        if (compactToken.isEmpty) {
+          ti++;
+          continue;
         }
-        lineBuf.write(e.text);
+        if (!compactLine.startsWith(compactToken, pos)) {
+          matched = false;
+          break;
+        }
+        lineTokens.add(token);
+        pos += compactToken.length;
+        ti++;
       }
-      if (lineBuf.isNotEmpty) {
-        out.writeln(lineBuf.toString());
+
+      if (!matched || pos != compactLine.length) {
+        return layout.contains(' ') ? layout : _joinRawTokens(rawTokens);
+      }
+
+      final trimmedLayout = layoutLine.trim();
+      if (trimmedLayout.contains(' ') &&
+          trimmedLayout.split(_wsRe).length >= lineTokens.length) {
+        out.writeln(trimmedLayout);
+      } else {
+        out.writeln(_joinRawTokens(lineTokens));
       }
     }
-    final result = out.toString().trim();
-    return result.isNotEmpty ? result : extractor.extractText().trim();
+
+    if (ti < rawTokens.length) {
+      out.writeln(_joinRawTokens(rawTokens.sublist(ti)));
+    }
+
+    return out.toString().trim();
   } finally {
     doc.dispose();
   }

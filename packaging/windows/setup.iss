@@ -1,6 +1,6 @@
 ; Script generated for Inno Setup 6.x
 #define MyAppName "Vaivart"
-#define MyAppVersion "1.2.0"
+#define MyAppVersion "1.3.0"
 #define MyAppPublisher "VaivartA App"
 #define MyAppURL "https://github.com/VaivartA-App/Vaivart"
 #define MyAppExeName "vaivart.exe"

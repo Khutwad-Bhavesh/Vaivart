@@ -1,7 +1,7 @@
 # Maintainer: Bhavesh Khutwad <https://github.com/Khutwad-Bhavesh/Vaivart>
 pkgname=vaivart-git
 _pkgname=vaivart
-pkgver=1.2.0
+pkgver=1.3.0
 pkgrel=1
 pkgdesc="Free, offline, open-source file converter optimized for low-end hardware"
 arch=('x86_64')

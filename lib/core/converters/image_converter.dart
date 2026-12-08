@@ -5,10 +5,12 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
+import '../engine/engine_config.dart';
 import '../engine/tool_resolver.dart';
 import '../services/android_bridge.dart';
 import 'pdf_converter.dart';
 import 'svg_rasterizer.dart';
+import 'svg_vectorizer.dart';
 
 Future<R> compute<Q, R>(FutureOr<R> Function(Q message) callback, Q message) {
   return Isolate.run(() => callback(message));
@@ -253,6 +255,22 @@ Map<String, dynamic> _resToImageIsolate(Map<String, dynamic> args) {
   return {'outPath': outPath};
 }
 
+Map<String, dynamic> _imageToSvgIsolate(Map<String, dynamic> args) {
+  final sourcePath = args['sourcePath'] as String;
+  final outPath = args['outPath'] as String;
+  final width = args['width'] as int?;
+  final height = args['height'] as int?;
+
+  final bytes = File(sourcePath).readAsBytesSync();
+  final svg = SvgVectorizer.rasterBytesToSvg(
+    bytes,
+    targetWidth: width,
+    targetHeight: height,
+  );
+  File(outPath).writeAsStringSync(svg, flush: true);
+  return {'outPath': outPath};
+}
+
 /// Handles image conversions utilizing Android native ImageDecoder/Bitmap (for
 /// real WebP, HEIC, EXIF, and low-RAM subsampling) and background isolates.
 class ImageConverter {
@@ -278,6 +296,12 @@ class ImageConverter {
       return imageToTres(sourcePath: sourcePath, outputDir: outputDir);
     } else if (tf == 'RES') {
       return imageToRes(sourcePath: sourcePath, outputDir: outputDir);
+    } else if (tf == 'SVG') {
+      return imageToSvg(
+        sourcePath: sourcePath,
+        outputDir: outputDir,
+        resolution: resolution,
+      );
     } else if (tf == 'PDF') {
       return PdfConverter.imageToPdf(
         imagePaths: [sourcePath],
@@ -347,6 +371,58 @@ class ImageConverter {
     });
 
     return outPath;
+  }
+
+  /// Converts a raster image into a scalable vector graphics (`.svg`) file.
+  static Future<String> imageToSvg({
+    required String sourcePath,
+    required String outputDir,
+    String? resolution,
+  }) async {
+    final baseName = p.basenameWithoutExtension(sourcePath);
+    final outPath = p.join(outputDir, '$baseName.svg');
+    final srcExt = p.extension(sourcePath).replaceFirst('.', '').toLowerCase();
+    final (w, h) = _parseResolution(resolution);
+
+    Directory? tempDir;
+    var effectiveSource = sourcePath;
+    try {
+      if (Platform.isAndroid && _androidNativeSources.contains(srcExt)) {
+        tempDir = await Directory.systemTemp.createTemp('vaivart_svg_src_');
+        final tempNorm = p.join(tempDir.path, '$baseName.img');
+        effectiveSource = await AndroidBridge.prepareImageForPdf(
+          sourcePath: sourcePath,
+          outPath: tempNorm,
+          maxDimension: 1024,
+        );
+      } else if (!Platform.isAndroid && w == null && h == null) {
+        final engine = await EngineConfig.getEngine();
+        if (engine != EngineType.lightweight) {
+          final vtracer = await ToolResolver.findExecutable('vtracer');
+          if (vtracer != null) {
+            final res = await Process.run(
+                vtracer, ['--input', sourcePath, '--output', outPath]);
+            if (res.exitCode == 0 && await File(outPath).exists()) {
+              return outPath;
+            }
+          }
+        }
+      }
+
+      await compute(_imageToSvgIsolate, {
+        'sourcePath': effectiveSource,
+        'outPath': outPath,
+        'width': w,
+        'height': h,
+      });
+      return outPath;
+    } finally {
+      try {
+        if (tempDir != null && tempDir.existsSync()) {
+          tempDir.deleteSync(recursive: true);
+        }
+      } catch (_) {}
+    }
   }
 
   static Future<String> imageToTres({
@@ -450,6 +526,25 @@ class ImageConverter {
     final binPath = await ToolResolver.findExecutable('heif-convert');
     if (binPath == null) {
       throw Exception('heif-convert not found. Please install libheif tools.');
+    }
+    if (tf != 'JPG' && tf != 'JPEG' && tf != 'PNG') {
+      final tempDir = await Directory.systemTemp.createTemp('vaivart_heic_');
+      try {
+        final tempPng = p.join(tempDir.path, '$baseName.png');
+        final result = await Process.run(binPath, [sourcePath, tempPng]);
+        if (result.exitCode != 0) {
+          throw Exception('heif-convert error: ${result.stderr}');
+        }
+        return await convert(
+          sourcePath: tempPng,
+          targetFormat: targetFormat,
+          outputDir: outputDir,
+        );
+      } finally {
+        try {
+          if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+        } catch (_) {}
+      }
     }
     final result = await Process.run(binPath, [sourcePath, outPath]);
     if (result.exitCode != 0) {
